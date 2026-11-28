@@ -437,3 +437,13 @@ phases:
     assert not at.exception, at.exception
     at.sidebar.radio[0].set_value("Today").run()
     assert not at.exception
+
+
+def test_int29_missing_plan_file_shows_an_error_not_a_crash(seeded_db):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    at.sidebar.radio[0].set_value("Capital").run()
+    at.text_input(key="cp_path").set_value("data/plans/not-there.yaml")
+    [b for b in at.button if b.label == "Import"][0].click().run()
+    assert not at.exception, at.exception
+    assert any("upload button" in e.value for e in at.error)

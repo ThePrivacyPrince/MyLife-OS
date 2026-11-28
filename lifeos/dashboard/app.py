@@ -85,6 +85,8 @@ def act(fn, ok: str) -> None:
         flash("error", str(e))
     except ValueError as e:
         flash("error", f"Invalid input: {e}")
+    except OSError as e:
+        flash("error", f"Couldn't read the file: {e.strerror or e}" + (f" ({e.filename})" if getattr(e, "filename", None) else ""))
 
 
 def val(key: str, default=None):
@@ -2741,6 +2743,12 @@ def page_capital() -> None:
     with t[4]:
         st.caption("Your plan file stays private: keep it in `data/plans/` (ignored by Git). Importing replaces the "
                    "phases and income sources; Money funds and logged income are never touched.")
+        up = st.file_uploader("Upload your plan file (.yaml)", type=["yaml", "yml", "txt"], key="cp_upload")
+        if up is not None:
+            text = up.getvalue().decode("utf-8", errors="replace")
+            st.button(f"Import {up.name}", type="primary", key="cp_imp_up", on_click=act, args=(
+                lambda s, t_=text: CP.import_plan_text(s, t_, day), "Plan imported"))
+        st.caption("…or import from a file in the LIFE OS folder:")
         st.text_input("Path to the plan file", value="data/plans/capital-plan.yaml", key="cp_path")
         st.button("Import", key="cp_imp", on_click=act, args=(lambda s: CP.import_plan(s, val("cp_path", ""), day),
                   "Plan imported"))

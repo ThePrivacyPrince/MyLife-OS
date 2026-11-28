@@ -396,7 +396,22 @@ def accelerate(s: Session, today: dt.date, extra_weekly_options=(100, 200, 300, 
 def import_plan(s: Session, path: Path | str, today: dt.date) -> dict:
     """Load a capital plan YAML (income, living costs, booking assumptions, phases and items).
     Replaces existing phases and income sources; logged income and Money funds are never touched."""
-    data = yaml.safe_load(Path(path).read_text())
+    from lifeos.config import REPO_ROOT
+    f = Path(path).expanduser()
+    if not f.is_absolute():
+        f = REPO_ROOT / f  # relative paths are from the LIFE OS folder, wherever the app was started
+    if not f.is_file():
+        raise ValidationError(f"No plan file at {f}. Use the upload button instead, or check the file name "
+                              "(Downloads sometimes adds ' (1)' or '.txt').")
+    return import_plan_text(s, f.read_text(), today)
+
+
+def import_plan_text(s: Session, text: str, today: dt.date) -> dict:
+    """Same as import_plan, from the file's contents (e.g. an upload)."""
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        raise ValidationError(f"The plan file isn't valid YAML: {str(e).splitlines()[0]}. Titles with # need quotes.")
     if not isinstance(data, dict) or "phases" not in data:
         raise ValidationError("A capital plan file needs a 'phases' list.")
     for p in phases(s):

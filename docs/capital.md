@@ -25,10 +25,10 @@ All amounts are exact decimals.
 - **Today** shows the current phase's bar, its countdown and the next milestone.
 
 ## Your plan file (private)
-Import a YAML plan from **📥 Import plan**. Keep it in `data/plans/`, which Git ignores.
+Import it from **📥 Import plan**: **upload the file** (easiest, straight from Downloads), or give a path in the LIFE OS folder, e.g. `data/plans/capital-plan.yaml`. That folder is ignored by Git.
 
 Re-importing replaces phases and income sources. It never touches Money funds or logged income.
 
 Quote titles that contain `#`, e.g. `"Jet ski #1"`.
 
-Tests: `tests/unit/test_capital.py` (CAP-01..08), `test_int28`.
+Tests: `tests/unit/test_capital.py` (CAP-01..09), `test_int28`, `test_int29`.

@@ -148,3 +148,12 @@ def test_cap08_deployment_order_funds_first_items_first(s):
     assert order[0][1] == 0 and D(0) < order[1][1] < D(12500)
     assert sum(x for _, x in order) == v.money.gap
     assert M.fmt(D(-2400)) == "-$2,400"
+
+
+def test_cap09_missing_or_bad_plan_file_gives_a_clear_message(s, tmp_path):
+    with pytest.raises(ValidationError, match="upload button"):
+        CP.import_plan(s, tmp_path / "nope.yaml", T)
+    with pytest.raises(ValidationError, match="quotes"):
+        CP.import_plan_text(s, "phases:\n  - {title: Jet ski #1, amount: 5000\n", T)
+    out = CP.import_plan_text(s, "phases:\n  - {number: 1, name: P1, items: [{title: 'Jet ski #1', amount: 5000}]}\n", T)
+    assert out["items"] == 1
