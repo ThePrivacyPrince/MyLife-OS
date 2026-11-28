@@ -5,7 +5,7 @@ from streamlit.testing.v1 import AppTest
 from lifeos.config import REPO_ROOT
 
 APP = str(REPO_ROOT / "lifeos" / "dashboard" / "app.py")
-PAGES = ["Today", "Planner", "Plan", "Timeline", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
+PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
 
 
 @pytest.fixture
@@ -406,6 +406,34 @@ def test_int27_debt_playbook_terms_plan_and_micro_payment(seeded_db):
     assert any("Micro-payment logged" in x.value for x in at.success), [e.value for e in at.error]
     goal = [b for b in at.button if b.label.startswith("🎯 Make")]
     goal[0].click().run()
+    assert not at.exception, at.exception
+    at.sidebar.radio[0].set_value("Today").run()
+    assert not at.exception
+
+
+def test_int28_capital_plan_import_and_fund_an_item(seeded_db, tmp_path):
+    f = tmp_path / "cap.yaml"
+    f.write_text("""
+living_monthly: 600
+income:
+  - {name: Weekly job, kind: weekly, first_date: 2026-12-04, rate: 25, hours_first: 30, hours: 40, end_date: 2027-05-28}
+phases:
+  - number: 1
+    name: Accumulation
+    start: 2026-12-01
+    end: 2027-02-28
+    items:
+      - {title: "Jet ski #1", amount: 5000, category: buy}
+""")
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    at.sidebar.radio[0].set_value("Capital").run()
+    assert not at.exception, at.exception
+    at.text_input(key="cp_path").set_value(str(f))
+    [b for b in at.button if b.label == "Import"][0].click().run()
+    assert any("Plan imported" in x.value for x in at.success), [e.value for e in at.error]
+    [b for b in at.button if b.label == "Create a Money fund for it"][0].click().run()
+    assert any("Fund created" in x.value for x in at.success), [e.value for e in at.error]
     assert not at.exception, at.exception
     at.sidebar.radio[0].set_value("Today").run()
     assert not at.exception

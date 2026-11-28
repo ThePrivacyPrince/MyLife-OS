@@ -34,6 +34,7 @@ from lifeos.services import university as UNI
 from lifeos.services import notes as NT
 from lifeos.services import jobs as JB
 from lifeos.services import studio as ST
+from lifeos.services import capital as CP
 from lifeos.engines import jobprep as JP
 from lifeos.engines import learning as LRN
 from lifeos.engines import acquisition as AQ
@@ -92,7 +93,7 @@ def val(key: str, default=None):
 
 # ------------------------------------------------------------------ sidebar
 st.sidebar.title("◎ LIFE OS")
-PAGES = ["Today", "Planner", "Plan", "Timeline", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring",
+PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring",
          "All tasks", "Review"]
 page = st.sidebar.radio("View", PAGES, label_visibility="collapsed", key="nav")
 day: dt.date = st.sidebar.date_input("Planning date", value=get_settings().today())
@@ -2537,6 +2538,214 @@ def page_studio() -> None:
             brand_card(b)
 
 
+# ------------------------------------------------------------------ capital plan
+def _pct(x: float) -> str:
+    return f"{round(x * 100)}%"
+
+
+def phase_item_row(it, phases_all) -> None:
+    got = CP.item_progress(it)
+    frac = float(got / it.amount) if it.amount else 0.0
+    done = got >= it.amount
+    due = f" · by {it.due:%b} {it.due.day}" if it.due else ""
+    fund = f" · 🔗 {it.fund.name}" if it.fund else " · :gray[not linked to Money]"
+    c = st.columns([5, 1])
+    c[0].markdown(f"{'✅' if done else CP.CATEGORIES[it.category].split()[0]} **{it.title}** · "
+                  f"{M.fmt(got)} of {M.fmt(it.amount)}{due}{fund}")
+    c[0].progress(min(1.0, frac))
+    with c[1].popover("⋯", use_container_width=True):
+        k = f"pi{it.id}"
+        if not it.fund_id:
+            st.button(f"Create a Money fund for it", key=f"{k}cf", type="primary", on_click=act, args=(
+                lambda s, i=it.id: CP.create_fund_for(s, i, day), "Fund created - record money there and this bar fills"))
+            funds = [f for sp in M.SPACES for f in M.funds_in(s, sp) if f.kind in ("save", "debt")]
+            st.selectbox("…or link an existing fund", [None] + [f.id for f in funds], key=f"{k}lf",
+                         format_func=lambda i: "-" if i is None else next(f"{f.name} ({M.SPACES[f.space]})" for f in funds if f.id == i))
+            st.button("Link", key=f"{k}lb", on_click=act, args=(lambda s, i=it.id, k=k: CP.link_fund(s, i, val(f"{k}lf")), "Linked"))
+            st.text_input("…or set funded so far $", value=str(it.funded or ""), key=f"{k}mf")
+            st.button("Save funded", key=f"{k}mb", on_click=act, args=(lambda s, i=it.id, k=k: CP.set_funded(s, i, val(f"{k}mf", "0")), "Saved"))
+        else:
+            st.caption("This bar follows its Money fund: set aside or pay there.")
+            st.button("Unlink fund", key=f"{k}ul", on_click=act, args=(lambda s, i=it.id: CP.link_fund(s, i, None), "Unlinked"))
+        st.divider()
+        st.text_input("Amount $", value=str(it.amount), key=f"{k}am")
+        st.date_input("Due", value=it.due, key=f"{k}du")
+        st.selectbox("Phase", [p.id for p in phases_all], index=[p.id for p in phases_all].index(it.phase_id), key=f"{k}ph",
+                     format_func=lambda i: next(f"Phase {p.number} · {p.name}" for p in phases_all if p.id == i))
+        st.button("Save", key=f"{k}sv", on_click=act, args=(lambda s, i=it.id, k=k: CP.update_item(
+            s, i, amount=val(f"{k}am"), due=val(f"{k}du"), phase_id=val(f"{k}ph")), "Item saved"))
+        st.button("Remove", key=f"{k}rm", on_click=act, args=(lambda s, i=it.id: CP.remove_item(s, i), "Removed"))
+
+
+def phase_card(v, phases_all) -> None:
+    p = v.phase
+    current = p.start and p.end and p.start <= day <= p.end
+    with st.container(border=True):
+        dates = f"{p.start:%b %d} – {p.end:%b %d, %Y}" if p.start else "after the plan · discretionary"
+        st.markdown(f"### {'🔥 ' if current else ''}Phase {p.number} · {p.name}" if p.start else f"### {p.name}")
+        st.caption(f"{dates} · **{v.countdown}** · {v.complete} of {len(p.items)} done")
+        if p.focus:
+            st.markdown(p.focus)
+        st.progress(min(1.0, v.fraction), text=f"💰 {M.fmt(v.done)} of {M.fmt(v.needs)} funded ({_pct(min(1.0, v.fraction))})")
+        if p.start:
+            st.progress(v.time_used, text=f"⏳ {_pct(v.time_used)} of the phase's time used")
+        if v.money:
+            m = v.money
+            line = (f"Forecast savings in this window {M.fmt(m.forecast)} + carried in {M.fmt(m.carry_in)} = "
+                    f"**{M.fmt(m.available)}** available vs **{M.fmt(m.needs)}** planned → ")
+            line += (f":green[{M.fmt(m.carry_out)} carries over]" if m.carry_out >= 0 else f":red[{M.fmt(m.gap)} gap]")
+            st.markdown(line)
+            if m.gap > 0:
+                avg, margin, tax = CP.booking_assumptions(s)
+                from lifeos.engines import capital as CE
+                st.markdown("**In order** - money goes to the first item until it's covered, then the next:")
+                running = M.ZERO
+                for it, short in CP.deployment(v):
+                    running += short
+                    if short <= 0:
+                        st.markdown(f"- ✅ {it.title}: covered by money already in hand")
+                        continue
+                    extra = ""
+                    if avg:
+                        n, per = CE.bookings_needed(running, avg, margin, tax)
+                        extra = f" → about **{n} paid bookings** to reach this point"
+                    st.markdown(f"- {it.title}: short {M.fmt(short)} (running total {M.fmt(running)}){extra}")
+                if avg:
+                    per = CE.bookings_needed(M.ZERO, avg, margin, tax)[1]
+                    st.caption(f"🌊 Bookings at {M.fmt(avg)} × {margin}% margin, keeping {tax}% for taxes = {M.fmt(per)} "
+                               "profit each. Living costs keep running in months without paychecks. Or add income - ⚡ What if.")
+        for it in p.items:
+            phase_item_row(it, phases_all)
+        if p.exit_position:
+            st.caption(f"🏁 Exit position: {p.exit_position}")
+        with st.expander("➕ Add to this phase"):
+            k = f"pa{p.id}"
+            c = st.columns([3, 1, 1, 1])
+            c[0].text_input("What for", key=f"{k}t", placeholder="e.g. Jet ski #3")
+            c[1].text_input("Amount $", key=f"{k}a")
+            c[2].selectbox("Type", list(CP.CATEGORIES), key=f"{k}c", format_func=lambda x: CP.CATEGORIES[x])
+            c[3].date_input("Due", value=None, key=f"{k}d")
+            st.button("Add", key=f"{k}b", on_click=act, args=(lambda s, i=p.id, k=k: CP.add_item(
+                s, i, title=val(f"{k}t", ""), amount=val(f"{k}a", ""), category=val(f"{k}c"), due=val(f"{k}d")), "Added"))
+
+
+def page_capital() -> None:
+    st.title("🧭 Capital Plan")
+    st.caption("Where every dollar goes, phase by phase, based on the income you expect. Bars fill as you set money "
+               "aside or pay in Money - so the plan always reflects what really happened.")
+    r = CP.report(s, day)
+    if not r.phases:
+        st.info("No plan yet. Import your plan file (📥 below) or add income and phases.")
+    c = st.columns(4)
+    c[0].metric("Mission funded", M.fmt(r.done), help=f"of {M.fmt(r.total)} · {r.complete} of {r.count} objectives done")
+    if r.milestones:
+        d0, lab = r.milestones[0]
+        c[1].metric("Next milestone", "today" if d0 == day else f"in {(d0 - day).days} days", help=f"{d0:%b %d}: {lab}")
+    else:
+        c[1].metric("Next milestone", "-")
+    delta = r.actual_to_date - r.forecast_to_date
+    c[2].metric("Income vs forecast", M.fmt(r.actual_to_date), delta=None if not r.forecast_to_date else
+                f"{'+' if delta >= 0 else '-'}{M.fmt(abs(delta))} vs {M.fmt(r.forecast_to_date)} expected",
+                help="Take-home you've logged vs what the forecast expected by today.")
+    c[3].metric("Debts outside the plan", len(r.unplanned_debts))
+    if r.total:
+        st.progress(min(1.0, float(r.done / r.total)),
+                    text=f"🎯 Total mission: {_pct(float(r.done / r.total))} · {r.complete} of {r.count} objectives")
+    if r.unplanned_debts:
+        st.warning("💳 Not in any phase yet: " + ", ".join(f"**{f.name}** ({M.fmt(M.remaining(f))})" for f in r.unplanned_debts)
+                   + ". Add them to a phase (or a monthly payment in the Debt playbook), or the plan is short by that much.")
+    gaps = [v for v in r.phases if v.money and v.money.gap > 0]
+    for v in gaps:
+        st.info(f"Phase {v.phase.number} is short **{M.fmt(v.money.gap)}** on current income. See the phase for "
+                f"ways to close it.")
+    for v in r.phases:
+        phase_card(v, [x.phase for x in r.phases])
+    if r.milestones:
+        with st.expander("🗓️ Key dates"):
+            for d0, lab in r.milestones[:20]:
+                st.markdown(f"- **{d0:%a %b %d, %Y}** · {lab} :gray[· in {(d0 - day).days} days]")
+    t = st.tabs(["📈 Forecast", "💵 Log income", "⚙️ Income & assumptions", "⚡ What if", "📥 Import plan"])
+    with t[0]:
+        if r.month_rows:
+            st.dataframe([{"Month": f"{m.month:%B %Y}", "Take-home": M.fmt(m.net), "Savings after living": M.fmt(m.savings),
+                           "Cumulative": M.fmt(m.cumulative)} for m in r.month_rows], hide_index=True, use_container_width=True)
+            st.caption(f"Living costs {M.fmt(CP.living_monthly(s))}/month are subtracted every month, including months "
+                       "without paychecks. Before debt payments and purchases.")
+            win = CP.plan_window(s)
+            with st.expander("Week by week"):
+                from lifeos.engines import capital as CE
+                srcs = CP.sources(s)
+                rows = CE.weekly(CP._engine_sources(s), CP.living_monthly(s), srcs[0].first_date if srcs else win[0], win[1])
+                names = {x.id: x.name for x in srcs}
+                st.dataframe([{"Week ending": f"{w.day:%b %d}", **{names[k]: M.fmt(v) for k, v in w.by_source.items()},
+                               "Saved so far*": M.fmt(w.cumulative)} for w in rows], hide_index=True, use_container_width=True)
+                st.caption("*After prorated living costs, before debts and purchases.")
+        else:
+            st.caption("Add income sources to see the forecast.")
+    with t[1]:
+        srcs = CP.sources(s)
+        c = st.columns([2, 1, 1, 1])
+        c[0].selectbox("From", [None] + [x.id for x in srcs], key="ci_src",
+                       format_func=lambda i: "Other" if i is None else next(x.name for x in srcs if x.id == i))
+        c[1].text_input("Take-home $", key="ci_amt")
+        c[2].date_input("Arrived", value=day, key="ci_day")
+        c[3].markdown("&nbsp;")
+        c[3].button("Log it", type="primary", key="ci_add", on_click=act, args=(lambda s: CP.log_income(
+            s, val("ci_amt", ""), val("ci_day"), day, val("ci_src")), "Income logged - now split it in Money → Got paid?"))
+        st.caption("Then use **Money → 💵 Got paid? Split it** to put it where the plan says.")
+        ents = CP.income_entries(s)[:20]
+        if ents:
+            names = {x.id: x.name for x in CP.sources(s, active_only=False)}
+            st.dataframe([{"Day": f"{e.day:%b %d, %Y}", "From": names.get(e.source_id, "Other"), "Take-home": M.fmt(e.amount)}
+                          for e in ents], hide_index=True, use_container_width=True)
+    with t[2]:
+        for x in CP.sources(s):
+            if x.kind == "weekly":
+                st.markdown(f"- **{x.name}** · {M.fmt(x.rate)}/hr · {x.hours_first or x.hours}h first, {x.hours}h after · "
+                            f"weekly {x.first_date:%b %d} – {x.end_date:%b %d, %Y}" if x.end_date else "" + f" · {x.take_home_pct}% take-home")
+            else:
+                st.markdown(f"- **{x.name}** · {M.fmt(x.amount)} gross on {x.first_date:%b %d, %Y} · {x.take_home_pct}% take-home")
+        c = st.columns(4)
+        c[0].text_input("Living costs per month $", value=str(CP.living_monthly(s) or ""), key="cs_liv")
+        avg, margin, tax = CP.booking_assumptions(s)
+        c[1].text_input("Avg booking $", value="" if avg is None else str(avg), key="cs_avg")
+        c[2].text_input("Operating margin %", value=str(margin), key="cs_mar")
+        c[3].text_input("Tax reserve %", value=str(tax), key="cs_tax")
+        st.button("Save assumptions", key="cs_save", on_click=act, args=(lambda s: (
+            CP.set_living_monthly(s, val("cs_liv", "0") or "0"),
+            CP.set_booking_assumptions(s, val("cs_avg"), val("cs_mar"), val("cs_tax"))), "Assumptions saved"))
+        with st.expander("➕ Add income"):
+            c = st.columns(3)
+            c[0].text_input("Name", key="cn_name", placeholder="e.g. Part-time GRC contract")
+            c[1].selectbox("Kind", ["weekly", "one_time"], key="cn_kind", format_func=lambda k: "Weekly paycheck" if k == "weekly" else "One-time payment")
+            c[2].text_input("Take-home %", value="80", key="cn_pct")
+            c = st.columns(5)
+            c[0].text_input("Hourly rate $", key="cn_rate")
+            c[1].text_input("Hours (first check)", key="cn_h1")
+            c[2].text_input("Hours (regular)", key="cn_h")
+            c[3].text_input("One-time gross $", key="cn_amt")
+            c[4].date_input("First payday / date", value=None, key="cn_first")
+            st.date_input("Last payday (weekly)", value=None, key="cn_end")
+            st.button("Add income", key="cn_add", on_click=act, args=(lambda s: CP.add_source(
+                s, name=val("cn_name", ""), kind=val("cn_kind"), first_date=val("cn_first") or day,
+                take_home_pct=val("cn_pct", "80") or "80", rate=val("cn_rate"), hours_first=val("cn_h1"), hours=val("cn_h"),
+                end_date=val("cn_end"), amount=val("cn_amt")), "Income added to the forecast"))
+    with t[3]:
+        rows = CP.accelerate(s, day)
+        if rows:
+            st.markdown("Extra saved each week, from today to the end of the plan:")
+            st.dataframe([{"Extra per week": M.fmt(a), "By the end of the plan": M.fmt(b)} for a, b in rows],
+                         hide_index=True, use_container_width=True)
+            st.caption("A part-time contract or freelance work, without 80-hour weeks. Add it under ⚙️ Income & "
+                       "assumptions and every phase updates.")
+    with t[4]:
+        st.caption("Your plan file stays private: keep it in `data/plans/` (ignored by Git). Importing replaces the "
+                   "phases and income sources; Money funds and logged income are never touched.")
+        st.text_input("Path to the plan file", value="data/plans/capital-plan.yaml", key="cp_path")
+        st.button("Import", key="cp_imp", on_click=act, args=(lambda s: CP.import_plan(s, val("cp_path", ""), day),
+                  "Plan imported"))
+
+
 def page_planner() -> None:
     a, v = _pl_anchor(), _pl_view()
     top = st.columns([2.6, 0.55, 0.9, 0.55, 3.4])
@@ -2589,6 +2798,12 @@ def page_today() -> None:
     _due = len(UNI.due_cards(s, day, _m, _low))
     if _due:
         st.caption(f"🧠 {_due} flashcard(s) due · ~{max(1, _due * LRN.SECONDS_PER_CARD // 60)} min - University → Review")
+    _cr = CP.report(s, day)
+    _cur = next((v for v in _cr.phases if v.phase.start and v.phase.start <= day <= v.phase.end), None)
+    if _cur:
+        st.caption(f"🧭 **Phase {_cur.phase.number} · {_cur.phase.name}:** {M.fmt(_cur.done)} of {M.fmt(_cur.needs)} "
+                   f"funded · {_cur.countdown}" + (f" · next: {_cr.milestones[0][1]} in {(_cr.milestones[0][0] - day).days} days"
+                                                   if _cr.milestones else "") + " - Capital page")
     for _d in DP.due_status(s, day):
         st.caption(f"💳 **{_d.fund.name}**: " + ("no payment for the last due date - pay the minimum now" if _d.missed
                    else f"minimum due {'today' if _d.days == 0 else f'in {_d.days} day(s)'}") + " - Money → Debt playbook")
@@ -3345,6 +3560,6 @@ def page_review() -> None:
         lambda s: save_review(s, day, val("rv_note", "")), "Review saved"))
 
 
-{"Today": page_today, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Money": page_money, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
+{"Today": page_today, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Money": page_money, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
  "Review": page_review}[page]()
 s.close()

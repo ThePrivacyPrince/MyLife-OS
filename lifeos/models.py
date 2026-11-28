@@ -798,3 +798,63 @@ class CreditReportItem(Base):
     first_delinquency: Mapped[dt.date | None] = mapped_column(Date)
     fund_id: Mapped[int | None] = mapped_column(ForeignKey("funds.id"))
     note: Mapped[str] = mapped_column(Text, default="")
+
+
+# ---------------------------------------------------------------- capital plan (phased money)
+class IncomeSource(Base):
+    """Expected income: an hourly weekly paycheck or a one-time payment (stipend). Forecast only."""
+
+    __tablename__ = "cap_income_sources"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(12))  # weekly | one_time
+    rate: Mapped[Decimal | None] = mapped_column(DecimalText)          # $/hour (weekly)
+    hours_first: Mapped[Decimal | None] = mapped_column(DecimalText)   # first paycheck hours
+    hours: Mapped[Decimal | None] = mapped_column(DecimalText)         # regular hours per paycheck
+    amount: Mapped[Decimal | None] = mapped_column(DecimalText)        # gross (one_time)
+    first_date: Mapped[dt.date] = mapped_column(Date)                  # first payday / payment date
+    end_date: Mapped[dt.date | None] = mapped_column(Date)             # last payday (weekly)
+    take_home_pct: Mapped[Decimal] = mapped_column(DecimalText, default=Decimal(80))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class IncomeEntry(Base):
+    """Money that actually arrived (take-home), to compare against the forecast."""
+
+    __tablename__ = "cap_income_entries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("cap_income_sources.id"))
+    day: Mapped[dt.date] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(DecimalText)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class CapitalPhase(Base):
+    __tablename__ = "cap_phases"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(120))
+    start: Mapped[dt.date | None] = mapped_column(Date)   # None = discretionary / later
+    end: Mapped[dt.date | None] = mapped_column(Date)
+    focus: Mapped[str] = mapped_column(Text, default="")
+    exit_position: Mapped[str] = mapped_column(Text, default="")
+    items: Mapped[list["PhaseItem"]] = relationship(back_populates="phase", order_by="PhaseItem.position",
+                                                    cascade="all, delete-orphan")
+
+
+class PhaseItem(Base):
+    """Where money goes in a phase. Linked to a Money fund, its bar fills as you set aside or pay."""
+
+    __tablename__ = "cap_phase_items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    phase_id: Mapped[int] = mapped_column(ForeignKey("cap_phases.id"))
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    title: Mapped[str] = mapped_column(String(160))
+    amount: Mapped[Decimal] = mapped_column(DecimalText)
+    category: Mapped[str] = mapped_column(String(10), default="buy")  # buy | debt | reserve | move | want
+    due: Mapped[dt.date | None] = mapped_column(Date)
+    fund_id: Mapped[int | None] = mapped_column(ForeignKey("funds.id"))
+    funded: Mapped[Decimal] = mapped_column(DecimalText, default=Decimal(0))  # manual progress when no fund is linked
+    phase: Mapped[CapitalPhase] = relationship(back_populates="items")
+    fund: Mapped[Fund | None] = relationship()

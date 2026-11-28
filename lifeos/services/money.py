@@ -49,6 +49,8 @@ def money(value) -> Decimal:
 def fmt(d: Decimal | None) -> str:
     if d is None:
         return "-"
+    if d < 0:
+        return "-" + fmt(-d)
     return f"${d:,.2f}".replace(".00", "")
 
 
