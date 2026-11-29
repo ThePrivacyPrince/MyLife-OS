@@ -35,6 +35,7 @@ from lifeos.services import notes as NT
 from lifeos.services import jobs as JB
 from lifeos.services import studio as ST
 from lifeos.services import capital as CP
+from lifeos.services import family as F
 from lifeos.engines import jobprep as JP
 from lifeos.engines import learning as LRN
 from lifeos.engines import acquisition as AQ
@@ -95,8 +96,9 @@ def val(key: str, default=None):
 
 # ------------------------------------------------------------------ sidebar
 st.sidebar.title("◎ LIFE OS")
-PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring",
-         "All tasks", "Review"]
+# Today is home; everything else A-Z
+PAGES = ["Today"] + sorted(["Add", "All tasks", "Capital", "Deals", "Family", "Jobs", "Money", "Plan", "Planner",
+                            "Recurring", "Review", "Studio", "Timeline", "University"], key=str.lower)
 page = st.sidebar.radio("View", PAGES, label_visibility="collapsed", key="nav")
 day: dt.date = st.sidebar.date_input("Planning date", value=get_settings().today())
 pillar_filter = st.sidebar.multiselect("Pillars", list(ICON), format_func=lambda c: f"{ICON[c]} {c}")
@@ -2754,6 +2756,435 @@ def page_capital() -> None:
                   "Plan imported"))
 
 
+# ------------------------------------------------------------------ family (custody & co-parenting)
+CELL = {"me": "🟢", "other": "🔵", "split": "🟣", None: "▫️"}
+
+
+def fam_calendar() -> None:
+    from lifeos.engines import family as FE
+    SS.setdefault("fam_month", day.replace(day=1))
+    c = st.columns([1, 2, 1])
+    if c[0].button("◀ Prev", key="fam_prev"):
+        m = SS["fam_month"]
+        SS["fam_month"] = (m - dt.timedelta(days=1)).replace(day=1)
+    if c[2].button("Next ▶", key="fam_next"):
+        m = SS["fam_month"]
+        SS["fam_month"] = (m + dt.timedelta(days=32)).replace(day=1)
+    m = SS["fam_month"]
+    c[1].markdown(f"### {m:%B %Y}")
+    lo = m
+    hi = (m + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1)
+    rows = {d.day: d for d in F.days_between(s, lo, hi)}
+    st_ = F.time_stats(s, lo, hi)
+    k = st.columns(4)
+    k[0].metric("Scheduled with you", "-" if st_.scheduled_pct is None else f"{round(st_.scheduled_pct * 100)}%",
+                help=f"{st_.scheduled_mine:g} of {st_.scheduled_days} scheduled overnights · target {F.target_pct(s)}%")
+    k[1].metric("Actually with you", "-" if st_.actual_pct is None else f"{round(st_.actual_pct * 100)}%",
+                help=f"{st_.actual_mine:g} of {st_.actual_days} logged overnights")
+    k[2].metric("Changes from schedule", len(st_.deviations))
+    k[3].metric("If proposals accepted", f"{st_.proposal_change:+g} nights",
+                help="Pending requests to change the schedule this month, counted in overnights.")
+    st.caption("Each day shows scheduled / actual overnight. 🟢 you · 🔵 other parent · 🟣 split · ▫️ not set · "
+               "⚠️ a proposed change is pending.")
+    head = st.columns(7)
+    for i, name in enumerate(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]):
+        head[i].markdown(f"**{name}**")
+    for week in FE.month_grid(m.year, m.month):
+        cols = st.columns(7)
+        for i, d in enumerate(week):
+            if d is None:
+                continue
+            r = rows.get(d)
+            sch, act_ = (r.scheduled, r.actual) if r else (None, None)
+            warn = " ⚠️" if r and r.proposed and r.proposed != r.scheduled else ""
+            today_mark = " **•**" if d == day else ""
+            cols[i].markdown(f"{d.day}{today_mark}  \n{CELL[sch]} / {CELL[act_]}{warn}")
+    with st.expander("✏️ Log or change a day"):
+        c = st.columns(4)
+        c[0].date_input("Day", value=day, key="fd_day")
+        opts = [None, "me", "other", "split"]
+        lab = lambda x: "- not set" if x is None else F.WHO_LABEL[x]
+        c[1].selectbox("Scheduled", opts, key="fd_sch", format_func=lab)
+        c[2].selectbox("Actual", opts, key="fd_act", format_func=lab)
+        c[3].selectbox("Proposed change", opts, key="fd_pro", format_func=lab)
+        st.text_input("Proposal (what was asked, by whom, when)", key="fd_pn")
+        st.text_input("Note - facts only (exchange time, delays, appointments)", key="fd_note")
+        st.button("Save day", type="primary", key="fd_save", on_click=act, args=(lambda s: F.set_day(
+            s, val("fd_day"), scheduled=val("fd_sch"), actual=val("fd_act"), proposed=val("fd_pro"),
+            proposal_note=val("fd_pn", ""), note=val("fd_note", "")), "Day saved"))
+    with st.expander("🔁 Fill a pattern (e.g. your regular days)"):
+        c = st.columns(4)
+        c[0].date_input("From", value=lo, key="fr_lo")
+        c[1].date_input("To", value=hi, key="fr_hi")
+        c[2].selectbox("Field", ["scheduled", "actual", "proposed"], key="fr_field")
+        c[3].selectbox("With", ["me", "other", "split"], key="fr_who", format_func=lambda x: F.WHO_LABEL[x])
+        st.multiselect("Weekdays", list(range(7)), key="fr_wd",
+                       format_func=lambda i: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][i])
+        st.button("Fill", key="fr_go", on_click=act, args=(lambda s: F.set_range(
+            s, val("fr_lo"), val("fr_hi"), val("fr_wd", []), val("fr_field"), val("fr_who")), "Pattern saved"))
+    notes = [r for r in rows.values() if r.note or r.proposal_note]
+    if notes:
+        st.markdown("**This month's notes**")
+        for r in sorted(notes, key=lambda x: x.day):
+            st.markdown(f"- **{r.day:%a %b %d}** · " + " · ".join(x for x in (
+                f"proposal: {r.proposal_note}" if r.proposal_note else "", r.note) if x))
+
+
+def fam_records(kind: str, fields: str = "") -> None:
+    rows = F.entries(s, kind)
+    k = f"fe{kind}"
+    with st.expander(f"➕ Add {F.KINDS[kind].split(' ', 1)[1].lower()}", expanded=not rows):
+        c = st.columns([1, 3])
+        c[0].date_input("Date", value=day if kind in ("chronology", "comms") else None, key=f"{k}d")
+        c[1].text_input("One line", key=f"{k}t")
+        if kind == "chronology":
+            st.selectbox("Type", list(F.FACT_TYPES), key=f"{k}c", format_func=lambda x: F.FACT_TYPES[x])
+        if kind == "evidence":
+            st.selectbox("Folder", F.EVIDENCE_FOLDERS, key=f"{k}c")
+        extra_keys = {"issue": [("risk", "Risk"), ("control", "Proposed control"), ("next", "Next action")],
+                      "provision": [("preferred", "Preferred position"), ("fallback", "Fallback"),
+                                    ("interest", "The interest underneath (why it matters for your son)")]}.get(kind, [])
+        for ek, label in extra_keys:
+            st.text_input(label, key=f"{k}x{ek}")
+        st.text_area("Details" if kind != "comms" else "What was said or asked - factual summary, no commentary",
+                     key=f"{k}det", height=80)
+        if kind in ("chronology", "evidence", "comms", "issue"):
+            st.text_input("Where the proof is kept (folder / file name)", key=f"{k}ev")
+        st.button("Save", type="primary", key=f"{k}save", on_click=act, args=(lambda s: F.add_entry(
+            s, kind, val(f"{k}t", ""), day=val(f"{k}d"), details=val(f"{k}det", ""), category=val(f"{k}c", "") or "",
+            evidence_ref=val(f"{k}ev", ""), extra={ek: val(f"{k}x{ek}", "") for ek, _ in extra_keys if val(f"{k}x{ek}")}),
+            "Saved"))
+    for e in rows:
+        date = f"**{e.day:%b %d, %Y}** · " if e.day else ""
+        with st.container(border=True):
+            tag = F.FACT_TYPES.get(e.category, e.category)
+            st.markdown(f"{date}{e.title}" + (f" :gray[· {tag}]" if tag else "") +
+                        (f" :orange[· {e.status}]" if kind in ("issue", "question", "provision") else ""))
+            ex = e.extra or {}
+            bits = [f"**{lbl}:** {ex[key]}" for key, lbl in (("preferred", "Preferred"), ("fallback", "Fallback"),
+                                                             ("interest", "Interest"), ("risk", "Risk"),
+                                                             ("control", "Control"), ("next", "Next"))
+                    if ex.get(key)]
+            if ex.get("corrects"):
+                bits.append(f"_Corrects record #{ex['corrects']}_")
+            if bits:
+                st.markdown("  \n".join(bits))
+            if e.details:
+                st.caption(e.details)
+            if e.evidence_ref:
+                st.caption(f"📎 {e.evidence_ref}")
+            if kind == "chronology":
+                linked_line(e, ["factor", "evidence", "authority"])
+            if kind in ("chronology", "evidence"):
+                links_editor(e, ["factor", "evidence", "authority"] if kind == "chronology" else ["chronology", "control"])
+            if kind in F.APPEND_ONLY:
+                with st.popover("Add a correction"):
+                    st.text_area("Correction", key=f"cor{e.id}")
+                    st.button("Save correction", key=f"cors{e.id}", on_click=act, args=(
+                        lambda s, i=e.id: F.correct(s, i, val(f"cor{i}", ""), day), "Correction added"))
+            elif kind in ("issue", "question", "provision"):
+                opts = list(F.ISSUE_STATUS if kind == "issue" else F.PROVISION_STATUS if kind == "provision"
+                            else ("open", "answered"))
+                with st.popover("Update"):
+                    st.selectbox("Status", opts, index=opts.index(e.status) if e.status in opts else 0, key=f"fs{e.id}")
+                    st.text_area("Notes / answer", value=e.details, key=f"fn{e.id}")
+                    st.button("Save", key=f"fsv{e.id}", on_click=act, args=(lambda s, i=e.id: F.update_entry(
+                        s, i, status=val(f"fs{i}"), details=val(f"fn{i}", "")), "Updated"))
+
+
+RATING_ICON = {"critical": "🟥", "high": "🟧", "medium": "🟨", "low": "🟩", "not rated": "⬜"}
+COVER_ICON = {"supported": "🟢", "weak": "🟡", "gap": "🔴"}
+
+
+def links_editor(e, kinds: list[str]) -> None:
+    """Popover to tie a record to facts, evidence, laws, factors, risks or controls."""
+    with st.popover("🔗 Links"):
+        for k in kinds:
+            pool = F.entries(s, k)
+            cur = [x.id for x in F.linked(s, e.id, k)]
+            st.multiselect(F.KINDS[k], [x.id for x in pool], default=cur, key=f"lk{e.id}{k}",
+                           format_func=lambda i, pool=pool: next((x.title[:70] for x in pool if x.id == i), str(i)))
+        st.button("Save links", key=f"lks{e.id}", on_click=act, args=(lambda s, eid=e.id: [
+            F.set_links(s, eid, k, val(f"lk{eid}{k}", [])) for k in kinds], "Links saved"))
+
+
+def linked_line(e, kinds: list[str]) -> None:
+    bits = []
+    for k in kinds:
+        xs = F.linked(s, e.id, k)
+        if xs:
+            label = F.KINDS[k].split(" ", 1)[0]
+            bits.append(label + " " + "; ".join(
+                (x.extra or {}).get("citation") and f"{x.title.split(' - ')[0]} ({x.extra['citation']})" or x.title[:90]
+                for x in xs))
+    if bits:
+        st.caption("  \n".join(bits))
+
+
+def grc_dashboard() -> None:
+    from lifeos.engines import family as FE
+    if not F.entries(s, "factor"):
+        st.info("Start by loading the NY custody framework: best-interests factors, key statutes and cases, and "
+                "conduct rules. Everything starts as 'verify with your attorney'.")
+        st.button("📚 Load the NY custody framework", type="primary", key="grc_load", on_click=act,
+                  args=(lambda s: F.load_framework(s), "Framework loaded"))
+        return
+    risks = [r for r in F.risk_register(s) if r.status != "closed"]
+    crit = sum(1 for r in risks if FE.rating(F.risk_scores(r)[1] or F.risk_scores(r)[0]) in ("critical", "high"))
+    cov = F.factor_coverage(s)
+    sup = sum(1 for c in cov if c["status"] == "supported")
+    ctrls = F.entries(s, "control")
+    oper = sum(1 for c in ctrls if c.status == "operating")
+    pct, weeks = F.compliance(s)
+    m = st.columns(4)
+    m[0].metric("High / critical risks", crit, help="Ranked by residual score once you've rated it, else inherent.")
+    m[1].metric("Factors supported", f"{sup}/{len(cov)}", help="A factor is supported when at least one verified fact "
+                "with evidence is linked to it.")
+    m[2].metric("Controls operating", f"{oper}/{len(ctrls)}")
+    m[3].metric("Conduct compliance", "-" if pct is None else f"{round(pct * 100)}%", help=f"Last {weeks} weekly check(s)")
+    c = st.columns([1, 1])
+    with c[0]:
+        st.markdown("**Risk heat map** (likelihood ↑ × impact →)")
+        hm = FE.heatmap([((r.extra or {}).get("residual_likelihood") or (r.extra or {}).get("likelihood"),
+                          (r.extra or {}).get("residual_impact") or (r.extra or {}).get("impact")) for r in risks])
+        for li in range(5, 0, -1):
+            row = st.columns(6)
+            row[0].caption(f"L{li}")
+            for im in range(1, 6):
+                n = hm.get((li, im), 0)
+                icon = RATING_ICON[FE.rating(li * im)]
+                row[im].markdown(f"{icon} **{n}**" if n else f"{icon}")
+        st.caption("I1 … I5 left to right · 🟥 critical 🟧 high 🟨 medium 🟩 low")
+    with c[1]:
+        st.markdown("**Best-interests factors - how well your record covers them**")
+        for x in cov:
+            st.markdown(f"{COVER_ICON[x['status']]} {x['factor'].title} :gray[· {x['facts']} fact(s), "
+                        f"{x['with_evidence']} with evidence · {x['laws']} law(s)]")
+    st.markdown("**Top risks**")
+    for r in risks[:5]:
+        inh, res = F.risk_scores(r)
+        st.markdown(f"- {RATING_ICON[FE.rating(res or inh)]} **{r.title}** :gray[· inherent {inh or '-'} → residual "
+                    f"{res or '-'} · {len(F.linked(s, r.id, 'control'))} control(s)]")
+    g = F.gaps(s)
+    if g:
+        with st.expander(f"🔍 Gaps in the record ({len(g)})", expanded=True):
+            for x in g[:25]:
+                st.markdown(f"- {x}")
+    with st.expander("🧾 This week's conduct check"):
+        rules = F.entries(s, "conduct")
+        for r in rules:
+            st.checkbox(r.title, value=True, key=f"att{r.id}")
+        st.text_area("If you missed one: what happened, and what you'll do differently", key="att_note", height=70)
+        st.button("Record this week", key="att_save", on_click=act, args=(lambda s: F.attest(
+            s, day, {r.id: bool(val(f"att{r.id}", True)) for r in rules}, val("att_note", "")), "Weekly check recorded"))
+
+
+def grc_risks() -> None:
+    from lifeos.engines import family as FE
+    st.caption("Risk = what could cost you parenting time or decision-making. Rate likelihood and impact 1-5, link the "
+               "controls that reduce it, then rate the residual (after controls). Never score the other parent.")
+    for r in F.risk_register(s):
+        inh, res = F.risk_scores(r)
+        x = r.extra or {}
+        with st.container(border=True):
+            st.markdown(f"{RATING_ICON[FE.rating(res or inh)]} **{r.title}** :gray[· {r.status} · {x.get('treatment', '')}]  \n"
+                        f"Inherent L{x.get('likelihood') or '-'}×I{x.get('impact') or '-'} = **{inh or '-'}** · "
+                        f"Residual L{x.get('residual_likelihood') or '-'}×I{x.get('residual_impact') or '-'} = **{res or '-'}**")
+            if r.details:
+                st.caption(r.details)
+            linked_line(r, ["control", "factor", "authority", "chronology"])
+            c = st.columns([1, 1, 4])
+            with c[0].popover("Rate"):
+                cc = st.columns(2)
+                opts = [None, 1, 2, 3, 4, 5]
+                for col, key, lab in ((cc[0], "likelihood", "Likelihood"), (cc[1], "impact", "Impact"),
+                                      (cc[0], "residual_likelihood", "Residual likelihood"),
+                                      (cc[1], "residual_impact", "Residual impact")):
+                    col.selectbox(lab, opts, index=opts.index(x.get(key)), key=f"rr{r.id}{key}",
+                                  format_func=lambda v: "-" if v is None else str(v))
+                st.selectbox("Treatment", list(F.TREATMENTS), index=list(F.TREATMENTS).index(x.get("treatment", "mitigate")),
+                             key=f"rr{r.id}t")
+                st.selectbox("Status", list(F.RISK_STATUS), index=list(F.RISK_STATUS).index(r.status) if r.status in F.RISK_STATUS else 0,
+                             key=f"rr{r.id}s")
+                st.button("Save", key=f"rr{r.id}b", on_click=act, args=(lambda s, i=r.id: (F.rate_risk(
+                    s, i, likelihood=val(f"rr{i}likelihood"), impact=val(f"rr{i}impact"),
+                    residual_likelihood=val(f"rr{i}residual_likelihood"), residual_impact=val(f"rr{i}residual_impact"),
+                    treatment=val(f"rr{i}t")), F.update_entry(s, i, status=val(f"rr{i}s"))), "Risk updated"))
+            with c[1]:
+                links_editor(r, ["control", "factor", "authority", "chronology"])
+    with st.expander("➕ Add a risk"):
+        st.text_input("Risk", key="nr_t", placeholder="e.g. No order, so the current pattern becomes the status quo")
+        cc = st.columns(3)
+        cc[0].selectbox("Likelihood", [None, 1, 2, 3, 4, 5], key="nr_l", format_func=lambda v: "-" if v is None else str(v))
+        cc[1].selectbox("Impact", [None, 1, 2, 3, 4, 5], key="nr_i", format_func=lambda v: "-" if v is None else str(v))
+        cc[2].selectbox("Treatment", list(F.TREATMENTS), key="nr_tr")
+        st.button("Add risk", key="nr_b", on_click=act, args=(lambda s: F.add_risk(
+            s, val("nr_t", ""), likelihood=val("nr_l"), impact=val("nr_i"), treatment=val("nr_tr")), "Risk added"))
+    st.markdown("### 🛡️ Controls")
+    st.caption("What you do to reduce a risk. 'Operating' means you can show it happening (e.g. the comms log).")
+    for c_ in F.entries(s, "control"):
+        x = c_.extra or {}
+        with st.container(border=True):
+            icon = {"operating": "🟢", "designed": "🟡", "not operating": "🔴"}.get(c_.status, "⬜")
+            st.markdown(f"{icon} **{c_.title}** :gray[· {x.get('type', '')} · {c_.status}"
+                        + (f" · {x['frequency']}" if x.get("frequency") else "") + "]")
+            linked_line(c_, ["risk", "evidence"])
+            cc = st.columns([1, 1, 4])
+            with cc[0].popover("Status"):
+                st.selectbox("Status", list(F.CONTROL_STATUS), index=list(F.CONTROL_STATUS).index(c_.status)
+                             if c_.status in F.CONTROL_STATUS else 0, key=f"cs{c_.id}")
+                st.button("Save", key=f"csb{c_.id}", on_click=act, args=(lambda s, i=c_.id: F.update_entry(
+                    s, i, status=val(f"cs{i}")), "Control updated"))
+            with cc[1]:
+                links_editor(c_, ["risk", "evidence"])
+    with st.expander("➕ Add a control"):
+        cc = st.columns([3, 1, 1])
+        cc[0].text_input("Control", key="nc_t", placeholder="e.g. Use a co-parenting app for all scheduling")
+        cc[1].selectbox("Type", list(F.CONTROL_TYPES), key="nc_ty")
+        cc[2].text_input("How often", key="nc_f", placeholder="every message")
+        st.button("Add control", key="nc_b", on_click=act, args=(lambda s: F.add_control(
+            s, val("nc_t", ""), ctype=val("nc_ty"), frequency=val("nc_f", "")), "Control added"))
+    st.markdown("### ⚖️ Issues")
+    fam_records("issue")
+
+
+def grc_law() -> None:
+    st.caption("Laws and cases, each tied to the best-interests factors it speaks to. Summaries are paraphrases for "
+               "organizing your case - verify each one with your attorney or the official source, and never cite one "
+               "in a filing without that check. Cases are cited, not linked; look them up through the NY courts.")
+    for a in F.entries(s, "authority"):
+        x = a.extra or {}
+        with st.container(border=True):
+            badge = f":green-badge[✔ verified - {x.get('verified_by', '')}]" if x.get("verified") else ":orange-badge[verify]"
+            link = f" · [official text]({x['url']})" if x.get("url") else ""
+            st.markdown(f"📚 **{a.title}** {badge}  \n:gray[{a.category} · {x.get('citation', '')}]{link}")
+            st.markdown(a.details)
+            linked_line(a, ["factor", "chronology", "risk"])
+            cc = st.columns([1, 1, 4])
+            if not x.get("verified"):
+                with cc[0].popover("Verify"):
+                    st.text_input("Confirmed by (attorney, official site)", key=f"av{a.id}")
+                    st.button("Mark verified", key=f"avb{a.id}", on_click=act, args=(lambda s, i=a.id: F.verify_authority(
+                        s, i, val(f"av{i}", ""), day), "Marked verified"))
+            with cc[1]:
+                links_editor(a, ["factor", "chronology", "risk"])
+    with st.expander("➕ Add a law, case, court rule or order"):
+        cc = st.columns([3, 1])
+        cc[0].text_input("Title", key="na_t")
+        cc[1].selectbox("Type", ["case", "statute", "regulation", "court rule", "order", "agreement", "guide"], key="na_k")
+        st.text_input("Citation", key="na_c", placeholder="e.g. 56 N.Y.2d 167 (1982)")
+        st.text_input("Official link (statutes/rules only)", key="na_u")
+        st.text_area("What it says - in your words", key="na_p", height=80)
+        st.button("Add", key="na_b", on_click=act, args=(lambda s: F.add_authority(
+            s, title=val("na_t", ""), kind=val("na_k"), citation=val("na_c", ""), principle=val("na_p", ""),
+            url=val("na_u", "")), "Added (unverified)"))
+    st.markdown("### 📏 Your conduct rules")
+    st.caption("The compliance side: rules you hold yourself to, checked weekly on the dashboard.")
+    for r in F.entries(s, "conduct"):
+        st.markdown(f"- {r.title}")
+    c = st.columns([4, 1])
+    c[0].text_input("Add a rule", key="ncr_t", label_visibility="collapsed", placeholder="Add a conduct rule")
+    c[1].button("Add rule", key="ncr_b", on_click=act, args=(lambda s: F.add_entry(s, "conduct", val("ncr_t", "")), "Rule added"))
+
+
+def page_family() -> None:
+    st.title("👨‍👦 Family")
+    st.caption("🔒 Private. Custody and co-parenting records live only in your local database - never in Git, never "
+               "sent anywhere. Facts, dates and evidence only. This organizes your case; it isn't legal advice.")
+    lo = day.replace(day=1)
+    hi = (lo + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=1)
+    st_ = F.time_stats(s, lo, hi)
+    acts = F.actions(s)
+    done = sum(F.action_done(s, e) for e, _ in acts)
+    nxt = F.next_dates(s, day)
+    c = st.columns(4)
+    c[0].metric("Parenting time (scheduled)", "-" if st_.scheduled_pct is None else f"{round(st_.scheduled_pct * 100)}%",
+                help=f"This month · target {F.target_pct(s)}%")
+    c[1].metric("Custody order", F.ORDER_STATUS[F.order_status(s)])
+    c[2].metric("Action plan", f"{done}/{len(acts)}")
+    c[3].metric("Next date", f"in {(nxt[0][0] - day).days}d" if nxt else "-", help=nxt[0][1] if nxt else None)
+    tabs = st.tabs(["🏛️ GRC dashboard", "📅 Calendar", "✅ Action plan", "🕓 Facts", "🗂️ Evidence", "⚠️ Risks & controls",
+                    "📚 Rules & law", "💬 Comms log", "📜 Attorney & plan", "📥 Import"])
+    with tabs[0]:
+        grc_dashboard()
+        st.divider()
+        if acts:
+            st.progress(done / len(acts), text=f"Action plan: {done} of {len(acts)} done")
+        open_now = [(e, t) for e, t in acts if not F.action_done(s, e)]
+        for e, t in open_now[:6]:
+            due = f"{e.day:%a %b %d}" if e.day else ""
+            late = e.day and e.day < day
+            st.markdown(f"- {'🔴' if late else '⬜'} **{e.title}** · {due} :gray[· tier {e.extra.get('tier', 1)}]")
+        if nxt:
+            st.markdown("**Coming up (30 days)**")
+            for d0, lab in nxt[:8]:
+                st.markdown(f"- {d0:%a %b %d} · {lab} :gray[· in {(d0 - day).days} days]")
+        c = st.columns([2, 1])
+        c[0].selectbox("Custody order status", list(F.ORDER_STATUS), index=list(F.ORDER_STATUS).index(F.order_status(s)),
+                       key="fam_order", format_func=lambda x: F.ORDER_STATUS[x])
+        c[1].markdown("&nbsp;")
+        c[1].button("Save status", key="fam_order_s", on_click=act, args=(lambda s: F.set_order_status(s, val("fam_order")),
+                    "Saved"))
+        with st.expander("What not to do (keep this visible)"):
+            st.markdown("- Don't withhold your son or threaten to take custody away.\n- No emotional messages; keep "
+                        "texts short, factual and about him.\n- Don't argue at exchanges.\n- Don't agree to permanent "
+                        "changes just to end an argument - say you'll confirm in writing.")
+    with tabs[1]:
+        fam_calendar()
+    with tabs[2]:
+        st.caption("Each action is a real task (Relationships pillar). Tier 1 = P1, so it sits above everything else "
+                   "on Today. Mark it done there or in All tasks.")
+        for e, t in acts:
+            ok = F.action_done(s, e)
+            due = f"{e.day:%a %b %d}" if e.day else ""
+            st.markdown(f"{'✅' if ok else '⬜'} {'~~' if ok else ''}**{e.title}**{'~~' if ok else ''} · {due} "
+                        f":gray[· tier {(e.extra or {}).get('tier', 1)}{' · task #' + str(t.id) if t else ''}]")
+            if e.details:
+                st.caption(e.details)
+        with st.expander("➕ Add an action"):
+            c = st.columns([3, 1, 1])
+            c[0].text_input("Action", key="fa_t")
+            c[1].date_input("Due", value=day, key="fa_d")
+            c[2].selectbox("Tier", [1, 2, 3], key="fa_tier")
+            st.button("Add action", key="fa_add", on_click=act, args=(lambda s: F.add_action(
+                s, val("fa_t", ""), val("fa_d"), day, tier=val("fa_tier", 1)), "Action added - it's on Today"))
+    with tabs[3]:
+        st.caption("Birth to today. Mark each entry as a verified fact, a claim, or your interpretation, and include "
+                   "events that don't flatter you - a balanced record is more credible. Entries can't be edited; add "
+                   "a correction instead.")
+        fam_records("chronology")
+    with tabs[4]:
+        st.caption("An index of where proof is kept (folder and file name). Keep originals with timestamps in a "
+                   "private, encrypted folder - files are never stored in LIFE OS.")
+        for fo in F.EVIDENCE_FOLDERS:
+            n = sum(1 for e in F.entries(s, "evidence") if e.category == fo)
+            st.markdown(f"- 📁 {fo} :gray[· {n}]")
+        fam_records("evidence")
+    with tabs[5]:
+        grc_risks()
+    with tabs[6]:
+        grc_law()
+    with tabs[7]:
+        st.caption("Factual summaries of parenting communications: date, what was asked or said, the outcome. No "
+                   "commentary about the other parent. Saved entries can't be edited - add a correction.")
+        fam_records("comms")
+    with tabs[8]:
+        st.markdown("**❓ Questions for the attorney / legal help line**")
+        fam_records("question")
+        st.markdown("**📜 Proposed parenting plan** - preferred position, fallback, and the interest underneath")
+        fam_records("provision")
+        st.markdown("**📇 Contacts** (legal aid, court, mediator, attorney)")
+        fam_records("contact")
+    with tabs[9]:
+        st.caption("Load your private plan file (actions, issues, questions, provisions, key days). It adds to what's "
+                   "here and skips anything already loaded.")
+        up = st.file_uploader("Upload family plan (.yaml)", type=["yaml", "yml", "txt"], key="fam_up")
+        if up is not None:
+            text = up.getvalue().decode("utf-8", errors="replace")
+            st.button(f"Import {up.name}", type="primary", key="fam_imp", on_click=act, args=(
+                lambda s, t_=text: F.import_text(s, t_, day), "Family plan imported - Tier 1 actions are on Today"))
+
+
 def page_planner() -> None:
     a, v = _pl_anchor(), _pl_view()
     top = st.columns([2.6, 0.55, 0.9, 0.55, 3.4])
@@ -2788,6 +3219,14 @@ def page_today() -> None:
     c[2].metric("Overdue", len(plan.overdue))
     c[3].metric("Capacity (P1+P2)", f"{plan.committed_minutes}/{plan.capacity_minutes} min",
                 delta="over" if plan.overcommitted else None, delta_color="inverse")
+    tier1 = [(e, t_) for e, t_ in F.actions(s) if t_ is not None and t_.status in OPEN_STATES
+             and (e.extra or {}).get("tier", 1) == 1 and e.day and e.day <= day + dt.timedelta(days=1)]
+    if tier1:
+        with st.container(border=True):
+            st.markdown(f"#### 👨‍👦 Tier 1 - Family first ({len(tier1)})")
+            st.caption("Above the jet skis, purchases and other projects this week. Details: Family page.")
+            for e, t_ in tier1:
+                task_card(t_, overdue=bool(t_.due_date and t_.due_date < day), prefix="fam-")
     for w in plan.warnings:
         st.warning(w, icon="⚠️")
     for f in plan.flags:
@@ -2806,6 +3245,9 @@ def page_today() -> None:
     _due = len(UNI.due_cards(s, day, _m, _low))
     if _due:
         st.caption(f"🧠 {_due} flashcard(s) due · ~{max(1, _due * LRN.SECONDS_PER_CARD // 60)} min - University → Review")
+    _fn = F.next_dates(s, day, 7)
+    if _fn:
+        st.caption("👨‍👦 **Family:** " + " · ".join(f"{d0:%a %b %d} {lab}" for d0, lab in _fn[:3]) + " - Family page")
     _cr = CP.report(s, day)
     _cur = next((v for v in _cr.phases if v.phase.start and v.phase.start <= day <= v.phase.end), None)
     if _cur:
@@ -3568,6 +4010,6 @@ def page_review() -> None:
         lambda s: save_review(s, day, val("rv_note", "")), "Review saved"))
 
 
-{"Today": page_today, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Money": page_money, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
+{"Today": page_today, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Money": page_money, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
  "Review": page_review}[page]()
 s.close()

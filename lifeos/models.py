@@ -858,3 +858,45 @@ class PhaseItem(Base):
     funded: Mapped[Decimal] = mapped_column(DecimalText, default=Decimal(0))  # manual progress when no fund is linked
     phase: Mapped[CapitalPhase] = relationship(back_populates="items")
     fund: Mapped[Fund | None] = relationship()
+
+
+# ---------------------------------------------------------------- family (custody & co-parenting) - private
+class ParentingDay(Base):
+    """Who has the child overnight: as scheduled, as it actually happened, and as a pending proposal."""
+
+    __tablename__ = "fam_parenting_days"
+    day: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    scheduled: Mapped[str | None] = mapped_column(String(6))   # me | other | split
+    actual: Mapped[str | None] = mapped_column(String(6))
+    proposed: Mapped[str | None] = mapped_column(String(6))    # a requested change, not yet agreed
+    proposal_note: Mapped[str] = mapped_column(Text, default="")
+    note: Mapped[str] = mapped_column(Text, default="")        # exchanges, delays, appointments - facts only
+    on_time: Mapped[bool | None] = mapped_column(Boolean)
+
+
+class FamilyEntry(Base):
+    """A case record: chronology event, evidence item, issue, communication, attorney question, plan provision,
+    or action. Chronology and communication entries are append-only once saved (add a correction instead)."""
+
+    __tablename__ = "fam_entries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    day: Mapped[dt.date | None] = mapped_column(Date)
+    title: Mapped[str] = mapped_column(String(300))
+    details: Mapped[str] = mapped_column(Text, default="")
+    category: Mapped[str] = mapped_column(String(40), default="")
+    status: Mapped[str] = mapped_column(String(16), default="open")
+    evidence_ref: Mapped[str] = mapped_column(Text, default="")   # where the proof is kept (folder/file), never the file
+    extra: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class FamilyLink(Base):
+    """Connects two case records: a fact to its evidence, a fact to a factor or law, a risk to a control..."""
+
+    __tablename__ = "fam_links"
+    __table_args__ = (UniqueConstraint("a_id", "b_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    a_id: Mapped[int] = mapped_column(ForeignKey("fam_entries.id"))
+    b_id: Mapped[int] = mapped_column(ForeignKey("fam_entries.id"))

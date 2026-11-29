@@ -1,0 +1,142 @@
+# New York custody framework - GENERAL legal information for organizing a case, not legal advice.
+# Every authority starts as "verify": confirm it with your attorney or the official source before relying on it.
+# Cases are cited (name, citation, year) without guessed links - look them up through the NY courts or a library.
+# Statute links point only to official sources (nysenate.gov, ecfr.gov). Summaries are paraphrases, not quotes.
+
+jurisdiction: New York
+
+authorities:
+  - key: DRL70
+    type: statute
+    title: "Domestic Relations Law § 70 - custody by habeas corpus; neither parent has a prima facie right"
+    citation: "N.Y. Dom. Rel. Law § 70"
+    url: "https://www.nysenate.gov/legislation/laws/DOM/70"
+    principle: >-
+      Either parent may ask the court for custody. Neither parent starts with a legal advantage; the court decides
+      by what is in the child's best interests.
+    factors: [stability, fitness, foster]
+  - key: DRL240
+    type: statute
+    title: "Domestic Relations Law § 240 - custody and support; best interests; domestic violence must be considered"
+    citation: "N.Y. Dom. Rel. Law § 240"
+    url: "https://www.nysenate.gov/legislation/laws/DOM/240"
+    principle: >-
+      Custody is decided by the best interests of the child. Where domestic violence is alleged and proven, the court
+      must consider its effect on the child's best interests.
+    factors: [dv]
+  - key: FCA651
+    type: statute
+    title: "Family Court Act § 651 - Family Court jurisdiction over custody and visitation petitions"
+    citation: "N.Y. Fam. Ct. Act § 651"
+    url: "https://www.nysenate.gov/legislation/laws/FCT/651"
+    principle: "Family Court can decide custody and visitation petitions, including between unmarried parents."
+    factors: []
+  - key: FCA262
+    type: statute
+    title: "Family Court Act § 262 - assigned counsel for parents who can't afford a lawyer"
+    citation: "N.Y. Fam. Ct. Act § 262"
+    url: "https://www.nysenate.gov/legislation/laws/FCT/262"
+    principle: >-
+      In custody proceedings, a parent who is financially unable to hire a lawyer may be entitled to court-assigned
+      counsel. Ask at your first appearance.
+    factors: []
+  - key: FCA516A
+    type: statute
+    title: "Family Court Act § 516-a - acknowledgment of paternity"
+    citation: "N.Y. Fam. Ct. Act § 516-a"
+    url: "https://www.nysenate.gov/legislation/laws/FCT/516-A"
+    principle: >-
+      For unmarried parents, a signed acknowledgment of paternity (or a court order of filiation) is what establishes
+      legal fatherhood. Confirm which one exists before filing for custody.
+    factors: []
+  - key: DRL76
+    type: statute
+    title: "Domestic Relations Law § 76 (UCCJEA) - which state decides custody (home state)"
+    citation: "N.Y. Dom. Rel. Law § 76"
+    url: "https://www.nysenate.gov/legislation/laws/DOM/76"
+    principle: >-
+      The child's 'home state' generally has jurisdiction for an initial custody order - roughly where the child has
+      lived for the six months before filing. Matters for any relocation or out-of-state trip.
+    factors: [relocation]
+  - key: CFR5128
+    type: regulation
+    title: "22 CFR § 51.28 - passports for children under 16 need both parents' consent"
+    citation: "22 C.F.R. § 51.28"
+    url: "https://www.ecfr.gov/current/title-22/section-51.28"
+    principle: >-
+      A U.S. passport application for a child under 16 generally requires consent from both parents (or proof of sole
+      legal custody). Ask your attorney how this applies to the proposed international trip.
+    factors: [relocation]
+  - key: ESCHBACH
+    type: case
+    title: "Eschbach v. Eschbach - best interests decided on the totality of circumstances"
+    citation: "56 N.Y.2d 167 (1982)"
+    principle: >-
+      No single factor decides custody. Courts weigh the totality of circumstances, including the quality of each
+      home, each parent's guidance and ability to support the child's emotional and intellectual development,
+      financial status, relative fitness, prior agreements, and the child's wishes (weighed by age and maturity).
+    factors: [stability, home, guidance, development, finances, fitness, agreements]
+  - key: BRAIMAN
+    type: case
+    title: "Braiman v. Braiman - joint custody and high-conflict parents"
+    citation: "44 N.Y.2d 584 (1978)"
+    principle: >-
+      Joint custody is generally inappropriate where parents are severely antagonistic and embattled; it suits
+      parents who can cooperate. Your communication and conduct are evidence on this point.
+    factors: [cooperation]
+  - key: BLISS
+    type: case
+    title: "Bliss v. Ach - joint custody needs parents able to cooperate"
+    citation: "56 N.Y.2d 995 (1982)"
+    principle: "Follows Braiman: ongoing hostility between parents weighs against joint custody."
+    factors: [cooperation]
+  - key: FRIEDERWITZER
+    type: case
+    title: "Friederwitzer v. Friederwitzer - modifying custody; stability"
+    citation: "55 N.Y.2d 89 (1982)"
+    principle: >-
+      An existing arrangement, even one agreed by the parents, can be modified when the totality of circumstances
+      shows it serves the child's best interests; stability is weighed but isn't absolute.
+    factors: [stability, agreements]
+  - key: WEISS
+    type: case
+    title: "Weiss v. Weiss - a child's relationship with both parents"
+    citation: "52 N.Y.2d 170 (1981)"
+    principle: >-
+      Absent extraordinary circumstances showing harm to the child, a non-custodial parent is entitled to meaningful,
+      reasonable access; maintaining the relationship with both parents serves the child's best interests.
+    factors: [foster]
+  - key: TROPEA
+    type: case
+    title: "Tropea v. Tropea - relocation decided case by case on best interests"
+    citation: "87 N.Y.2d 727 (1996)"
+    principle: >-
+      A parent's relocation request is weighed on all the facts: the reasons for moving, each parent's relationship
+      with the child, the effect on contact with the other parent, the benefits of the move, and whether the
+      relationship can be preserved through a realistic schedule.
+    factors: [relocation, foster]
+
+# Commonly weighed best-interests factors - your "control framework". Confirm which matter most with your attorney.
+factors:
+  - {key: stability, title: "Stability and continuity of care", question: "Who has provided day-to-day care, and how consistently?"}
+  - {key: home, title: "Quality of the home environment", question: "Safe, stable housing with a place for the child to sleep?"}
+  - {key: guidance, title: "Parental guidance and caregiving ability", question: "Routines, feeding, sleep, discipline, appointments - who handles them?"}
+  - {key: development, title: "Emotional and intellectual development", question: "How does each parent support learning, play and emotional needs?"}
+  - {key: finances, title: "Ability to provide", question: "Can each parent meet the child's needs (not who earns more)?"}
+  - {key: fitness, title: "Relative fitness of each parent", question: "Physical and mental health, judgment, reliability."}
+  - {key: foster, title: "Willingness to foster the relationship with the other parent", question: "Does each parent support the child's time with the other?"}
+  - {key: cooperation, title: "Ability to communicate and cooperate", question: "Can the parents make decisions together without conflict? (Key for joint custody)"}
+  - {key: availability, title: "Availability - work schedules and childcare", question: "Who cares for the child during each parent's work hours?"}
+  - {key: agreements, title: "Prior agreements and the existing arrangement", question: "What has the actual pattern been, and what was agreed?"}
+  - {key: relocation, title: "Relocation and travel", question: "Would a move or trip affect the child's relationship with either parent?"}
+  - {key: dv, title: "Domestic violence (if any)", question: "Must be considered by the court if alleged and proven."}
+
+# Your own conduct rules - the compliance side. A weekly self-check keeps them honest.
+conduct:
+  - "Every message is written, short and about our son - no commentary about her."
+  - "Wait before replying to anything heated; no emotional messages."
+  - "No arguments at exchanges; be on time."
+  - "Never withhold him or threaten custody."
+  - "Log every schedule-change request the same day (Comms log + Calendar)."
+  - "Don't agree to permanent changes verbally - 'I'll confirm in writing.'"
+  - "Nothing about the case on social media."

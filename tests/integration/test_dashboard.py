@@ -5,7 +5,7 @@ from streamlit.testing.v1 import AppTest
 from lifeos.config import REPO_ROOT
 
 APP = str(REPO_ROOT / "lifeos" / "dashboard" / "app.py")
-PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
+PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
 
 
 @pytest.fixture
@@ -175,6 +175,8 @@ def test_int15_outcome_then_evening_check_then_yesterday_card(seeded_db):
     today = get_settings().today()
     with unit_of_work(session_factory(make_engine())) as s:
         O.add_outcome(s, any_day=today, title="First pay date confirmed in writing", pillar="FIN")
+        # the evening check plans tomorrow, which on a Sunday is next week - give that week an outcome too
+        O.add_outcome(s, any_day=today + dt.timedelta(days=1), title="Pay date in writing (next week)", pillar="FIN")
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
     assert any("First pay date confirmed in writing" in m.value for m in at.markdown)
@@ -447,3 +449,46 @@ def test_int29_missing_plan_file_shows_an_error_not_a_crash(seeded_db):
     [b for b in at.button if b.label == "Import"][0].click().run()
     assert not at.exception, at.exception
     assert any("upload button" in e.value for e in at.error)
+
+
+def test_int30_family_import_calendar_and_records(seeded_db):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    assert at.sidebar.radio[0].options[0] == "Today"
+    rest = at.sidebar.radio[0].options[1:]
+    assert rest == sorted(rest, key=str.lower)
+    at.sidebar.radio[0].set_value("Family").run()
+    assert not at.exception, at.exception
+    from lifeos.config import get_settings
+    from lifeos.db import make_engine, init_db, session_factory, unit_of_work
+    from lifeos.services import family as F
+    eng = make_engine(get_settings().database_url)
+    init_db(eng)
+    import datetime as dt
+    with unit_of_work(session_factory(eng)) as s:
+        F.import_text(s, "actions:\n  - {title: Call legal help line, due: 2026-11-30, tier: 1}\n", dt.date(2026, 11, 29))
+    at.run()
+    assert not at.exception, at.exception
+    at.text_input(key="fechronologyt").set_value("Son born")
+    at.date_input(key="fechronologyd").set_value(dt.date(2025, 8, 30))
+    [b for b in at.button if b.label == "Save"][0].click().run()
+    assert any("Saved" in x.value for x in at.success), [e.value for e in at.error]
+    at.sidebar.radio[0].set_value("Today").run()
+    assert not at.exception
+
+
+def test_int31_family_grc_load_framework_and_every_tab(seeded_db):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    at.sidebar.radio[0].set_value("Family").run()
+    [b for b in at.button if b.label == "📚 Load the NY custody framework"][0].click().run()
+    assert any("Framework loaded" in x.value for x in at.success), [e.value for e in at.error]
+    assert not at.exception, at.exception
+    at.text_input(key="nr_t").set_value("No order - status quo forms")
+    at.selectbox(key="nr_l").set_value(4)
+    at.selectbox(key="nr_i").set_value(5)
+    [b for b in at.button if b.label == "Add risk"][0].click().run()
+    assert any("Risk added" in x.value for x in at.success), [e.value for e in at.error]
+    [b for b in at.button if b.label == "Record this week"][0].click().run()
+    assert any("Weekly check recorded" in x.value for x in at.success), [e.value for e in at.error]
+    assert not at.exception, at.exception

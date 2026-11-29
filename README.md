@@ -39,6 +39,9 @@ Business · Relationships · Environment · Finances · Education.
   ([details](docs/jobs.md)).
 - **Capital Plan:** income forecast, four dated phases with countdowns and bars that fill from Money,
   carryover and gaps in deployment order, bookings needed, debts outside the plan ([details](docs/capital.md)).
+- **Family (private):** custody & co-parenting case management: parenting calendar (scheduled vs actual,
+  proposals), append-only chronology and comms log, evidence index, issue register, attorney questions, parenting-plan
+  positions, and a Tier 1 action plan pinned to the top of Today ([details](docs/family.md)).
 - **Studio:** content creation run like a job: pieces from idea to posted (disclosure required for brand
   content), brands with follow-ups, and today's shoots, posts and follow-ups ([details](docs/studio.md)).
 - **Tasks by pillar:** All tasks opens grouped by pillar, then overdue / this week / later / no date / waiting,
