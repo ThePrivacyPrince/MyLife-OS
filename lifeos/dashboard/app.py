@@ -36,6 +36,7 @@ from lifeos.services import jobs as JB
 from lifeos.services import studio as ST
 from lifeos.services import capital as CP
 from lifeos.services import family as F
+from lifeos.services import mission as MS
 from lifeos.engines import jobprep as JP
 from lifeos.engines import learning as LRN
 from lifeos.engines import acquisition as AQ
@@ -98,7 +99,7 @@ def val(key: str, default=None):
 st.sidebar.title("◎ LIFE OS")
 # Today is home; everything else A-Z
 PAGES = ["Today"] + sorted(["Add", "All tasks", "Capital", "Deals", "Family", "Jobs", "Money", "Plan", "Planner",
-                            "Recurring", "Review", "Studio", "Timeline", "University"], key=str.lower)
+                            "Mission", "Recurring", "Review", "Studio", "Timeline", "University"], key=str.lower)
 page = st.sidebar.radio("View", PAGES, label_visibility="collapsed", key="nav")
 day: dt.date = st.sidebar.date_input("Planning date", value=get_settings().today())
 pillar_filter = st.sidebar.multiselect("Pillars", list(ICON), format_func=lambda c: f"{ICON[c]} {c}")
@@ -3185,6 +3186,170 @@ def page_family() -> None:
                 lambda s, t_=text: F.import_text(s, t_, day), "Family plan imported - Tier 1 actions are on Today"))
 
 
+# ------------------------------------------------------------------ mission (year scorecard)
+KPI_ICON = {"ahead": "🚀", "on pace": "🟢", "behind": "🔴", "hit": "✅", "not yet": "⏳", "-": "▫️"}
+
+
+def _fmt_kpi(v, unit: str) -> str:
+    if v is None:
+        return "-"
+    if unit == "$":
+        return M.fmt(M.money(v))
+    if unit == "%":
+        return f"{float(v):.0f}%"
+    return f"{v.normalize():f}" if hasattr(v, "normalize") else str(v)
+
+
+def mission_check_in(c: dict, default_week: dt.date) -> None:
+    from lifeos.engines import mission as ME
+    opts = [ME.week_start(day) - dt.timedelta(days=7 * i) for i in range(0, 8)]
+    opts = [w for w in opts if w >= ME.week_start(c["start"])] or [ME.week_start(day)]
+    wk = st.selectbox("Week of", opts, index=opts.index(default_week) if default_week in opts else 0, key="mi_wk",
+                      format_func=lambda d: f"{d:%a %b %d} – {d + dt.timedelta(days=6):%a %b %d}")
+    ex = (MS.get_week(s, wk).data if MS.get_week(s, wk) else {}) or {}
+    k = f"mi{wk:%Y%m%d}"
+    st.markdown("**🎯 Lead actions** - what you controlled this week")
+    leads = [l for l in c.get("leads", []) if ME.is_active(l, wk)]
+    cols = st.columns(max(1, min(3, len(leads))))
+    for i, l in enumerate(leads):
+        cols[i % len(cols)].number_input(f"{l['title']} (goal {l['weekly']})", min_value=0, step=1,
+                                         value=int(ME.num(ex.get(f"lead:{l['key']}"))), key=f"{k}l{l['key']}")
+    st.markdown("**💵 Money that came in** (pre-tax; business lines are operating profit)")
+    cols = st.columns(3)
+    for i, (f, lab, _) in enumerate(MS.MONEY_FIELDS):
+        cols[i % 3].text_input(lab, value=ex.get(f, ""), key=f"{k}{f}", placeholder="0")
+    st.markdown("**📈 Numbers**")
+    cols = st.columns(5)
+    for i, (f, lab) in enumerate(MS.COUNT_FIELDS + MS.STATE_FIELDS):
+        cols[i].text_input(lab, value=ex.get(f, ""), key=f"{k}{f}")
+    st.markdown("**🛡️ Non-negotiables** - did they hold?")
+    for i, nn in enumerate(c.get("non_negotiables", [])):
+        st.checkbox(nn, value=ex.get(f"nn:{i}", True) is not False, key=f"{k}nn{i}")
+    st.markdown("**🔇 Noise** - did any of these take your time?")
+    for i, nz in enumerate(c.get("noise", [])):
+        st.checkbox(nz, value=bool(ex.get(f"noise:{i}")), key=f"{k}nz{i}")
+    note = MS.get_week(s, wk).note if MS.get_week(s, wk) else ""
+    st.text_area("Biggest win · what got in the way · the one thing you'll do differently", value=note, key=f"{k}note")
+
+    def collect():
+        d = {f"lead:{l['key']}": val(f"{k}l{l['key']}", 0) for l in leads}
+        d.update({f: val(f"{k}{f}", "") for f, _, _ in MS.MONEY_FIELDS})
+        d.update({f: val(f"{k}{f}", "") for f, _ in MS.COUNT_FIELDS + MS.STATE_FIELDS})
+        d.update({f"nn:{i}": bool(val(f"{k}nn{i}", True)) for i in range(len(c.get("non_negotiables", [])))})
+        d.update({f"noise:{i}": bool(val(f"{k}nz{i}", False)) for i in range(len(c.get("noise", [])))})
+        return d
+    st.button("Save check-in", type="primary", key=f"{k}save", on_click=act, args=(
+        lambda s: MS.save_week(s, wk, collect(), day, val(f"{k}note", "")), "Check-in saved - the scorecard is updated"))
+
+
+def page_mission() -> None:
+    r = MS.report(s, day)
+    if r is None:
+        st.title("🏆 Mission")
+        st.info("Import your mission file (your private blueprint: income engines and monthly plan, KPIs, weekly lead "
+                "actions, non-negotiables, noise list, milestones).")
+        up = st.file_uploader("Mission file (.yaml)", type=["yaml", "yml", "txt"], key="mi_up")
+        if up is not None:
+            text = up.getvalue().decode("utf-8", errors="replace")
+            st.button(f"Import {up.name}", type="primary", key="mi_imp", on_click=act, args=(
+                lambda s, t_=text: MS.import_text(s, t_), "Mission imported"))
+        return
+    c = r.config
+    st.title(f"🏆 {c['name']}")
+    for line in c.get("philosophy", [])[:3]:
+        st.caption(f"_{line}_")
+    lv = {k: M.money(v) for k, v in c["levels"].items()}
+    p = r.pace
+    m = st.columns(4)
+    m[0].metric(f"Earned in {c['year']}", M.fmt(p.actual),
+                help="Pre-tax: professional income + Jet Life and training operating profit + other income, from check-ins.")
+    m[1].metric("Pace", MS.STATUS_TEXT[p.status].split(" ", 1)[0] + " " + p.status,
+                help=MS.STATUS_TEXT[p.status])
+    m[2].metric("Projected year", "-" if p.status == "not started" else M.fmt(p.projected),
+                help="What you've earned + the rest of the plan, scaled to how you're tracking so far. Not a promise - "
+                     "a mirror. Shows once the year's plan has started.")
+    m[3].metric("Relentless streak", f"{r.streak} wk", help="Weeks in a row hitting 80%+ of your lead-action targets. "
+                "A missed check-in breaks it.")
+    stretch = lv["stretch"]
+    st.progress(min(1.0, float(p.actual / stretch)) if stretch else 0.0,
+                text=f"{M.fmt(p.actual)} of the {M.fmt(stretch)} stretch · floor {M.fmt(lv['floor'])} · "
+                     f"target {M.fmt(lv['target'])}")
+    if p.lines:
+        st.caption(f"Expected by today on the plan's seasonal curve: floor **{M.fmt(p.lines['floor'])}** · target "
+                   f"**{M.fmt(p.lines['target'])}** · stretch **{M.fmt(p.lines['stretch'])}**")
+    due = MS.check_in_due(s, day)
+    if due:
+        st.warning(f"✍️ Weekly check-in due for the week of {due:%b %d} - 2 minutes, below.", icon="⏰")
+    if r.this_week:
+        st.markdown("**This week's lead actions**")
+        leads = {l["key"]: l for l in c.get("leads", [])}
+        cols = st.columns(len(r.this_week))
+        for col, (key, done) in zip(cols, r.this_week.items()):
+            goal = int(leads[key]["weekly"])
+            col.progress(min(1.0, done / goal), text=f"{leads[key]['title']}: {done}/{goal}")
+    tabs = st.tabs(["📊 Scorecard", "✍️ Weekly check-in", "🏁 Milestones", "🧭 Signal vs noise", "📥 Import"])
+    with tabs[0]:
+        st.markdown("**Income engines** - earned vs where the plan says you'd be by today")
+        rows = []
+        for key, (actual, ep) in r.engines.items():
+            e = c["engines"][key]
+            tot = sum((M.money(v) for v in e["monthly"].values()), M.ZERO)
+            rows.append({"Engine": f"{e['icon']} {e['title']}", "Earned": M.fmt(actual),
+                         "Plan by today": M.fmt(ep.plan_to_date), "Year plan": M.fmt(tot),
+                         "Status": "⏳ season not started" if ep.plan_to_date == 0 else
+                         ("🟢 on or above plan" if actual >= ep.plan_to_date else
+                          f"🔴 {M.fmt(ep.plan_to_date - actual)} behind")})
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+        st.markdown("**Scorecard**")
+        st.dataframe([{"": KPI_ICON[k.status], "KPI": k.title, "Now": _fmt_kpi(k.value, k.unit),
+                       "Expected by today": _fmt_kpi(k.expected, k.unit) if k.expected is not None else "",
+                       "Target": _fmt_kpi(k.target, k.unit) + (f" by {k.by:%b %d}" if k.by else ""),
+                       "Status": k.status} for k in r.kpis], hide_index=True, use_container_width=True)
+        st.markdown("**Where your effort went** (lead actions) vs where you said it would")
+        alloc_rows = []
+        for key, e in c["engines"].items():
+            alloc_rows.append({"Engine": f"{e['icon']} {e['title']}", "Planned attention": f"{e['allocation']}%",
+                               "Actual lead actions": f"{round(r.allocation.get(key, 0) * 100)}%"})
+        st.dataframe(alloc_rows, hide_index=True, use_container_width=True)
+        kept, checked = r.nn_kept
+        st.caption(f"🛡️ Non-negotiables held in {kept} of {checked} checked weeks · 🔇 noise took time in "
+                   f"{r.noise_weeks} week(s)")
+    with tabs[1]:
+        from lifeos.engines import mission as ME
+        mission_check_in(c, due or ME.week_start(day))
+    with tabs[2]:
+        ms = r.milestones
+        done = sum(1 for x in ms if x.done_on)
+        if ms:
+            st.progress(done / len(ms), text=f"{done} of {len(ms)} milestones")
+        for x in ms:
+            dd = (x.due - day).days
+            when = "✅ done" if x.done_on else ("🔴 overdue" if dd < 0 else f"in {dd} days")
+            cc = st.columns([6, 1])
+            eng = c["engines"].get(x.engine, {}).get("icon", "•")
+            cc[0].markdown(f"{eng} **{x.due:%b %d}** · {'~~' if x.done_on else ''}{x.title}{'~~' if x.done_on else ''} "
+                           f":gray[· {when}]")
+            cc[1].button("Undo" if x.done_on else "Done", key=f"ms{x.id}", on_click=act, args=(
+                lambda s, i=x.id, d=bool(x.done_on): MS.mark_milestone(s, i, day, not d), "Milestone updated"))
+    with tabs[3]:
+        cc = st.columns(2)
+        cc[0].markdown("**🔇 Noise - not this year**")
+        for nz in c.get("noise", []):
+            cc[0].markdown(f"- {nz}")
+        cc[1].markdown("**🛡️ Non-negotiables**")
+        for nn in c.get("non_negotiables", []):
+            cc[1].markdown(f"- {nn}")
+        st.caption("Checked every week in the check-in. Before saying yes to something new, ask: does it move one of "
+                   "the three engines this month?")
+    with tabs[4]:
+        st.caption("Re-import an updated mission file any time. Targets update; check-ins and milestones are kept.")
+        up = st.file_uploader("Mission file (.yaml)", type=["yaml", "yml", "txt"], key="mi_up2")
+        if up is not None:
+            text = up.getvalue().decode("utf-8", errors="replace")
+            st.button(f"Import {up.name}", type="primary", key="mi_imp2", on_click=act, args=(
+                lambda s, t_=text: MS.import_text(s, t_), "Mission updated"))
+
+
 def page_planner() -> None:
     a, v = _pl_anchor(), _pl_view()
     top = st.columns([2.6, 0.55, 0.9, 0.55, 3.4])
@@ -3227,6 +3392,13 @@ def page_today() -> None:
             st.caption("Above the jet skis, purchases and other projects this week. Details: Family page.")
             for e, t_ in tier1:
                 task_card(t_, overdue=bool(t_.due_date and t_.due_date < day), prefix="fam-")
+    _mr = MS.report(s, day)
+    if _mr:
+        _due = MS.check_in_due(s, day)
+        _lead = " · ".join(f"{k} {v}" for k, v in list(_mr.this_week.items())[:3])
+        st.info(f"🏆 **{M.fmt(_mr.pace.actual)}** earned in {_mr.config['year']} · {MS.STATUS_TEXT[_mr.pace.status]} · "
+                f"streak {_mr.streak} wk" + (f" · ✍️ check-in due (week of {_due:%b %d})" if _due else "") +
+                " - Mission page", icon="🎯")
     for w in plan.warnings:
         st.warning(w, icon="⚠️")
     for f in plan.flags:
@@ -4010,6 +4182,6 @@ def page_review() -> None:
         lambda s: save_review(s, day, val("rv_note", "")), "Review saved"))
 
 
-{"Today": page_today, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Money": page_money, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
+{"Today": page_today, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Money": page_money, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
  "Review": page_review}[page]()
 s.close()

@@ -900,3 +900,24 @@ class FamilyLink(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     a_id: Mapped[int] = mapped_column(ForeignKey("fam_entries.id"))
     b_id: Mapped[int] = mapped_column(ForeignKey("fam_entries.id"))
+
+
+# ---------------------------------------------------------------- mission (year scorecard & weekly accountability)
+class MissionWeek(Base):
+    """One Sunday check-in: money in, lead actions done, current numbers, non-negotiables, noise."""
+
+    __tablename__ = "mission_weeks"
+    week_start: Mapped[dt.date] = mapped_column(Date, primary_key=True)  # Monday
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class MissionMilestone(Base):
+    __tablename__ = "mission_milestones"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    due: Mapped[dt.date] = mapped_column(Date)
+    title: Mapped[str] = mapped_column(String(300))
+    engine: Mapped[str] = mapped_column(String(12), default="")
+    done_on: Mapped[dt.date | None] = mapped_column(Date)

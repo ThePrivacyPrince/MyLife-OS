@@ -42,6 +42,8 @@ Business · Relationships · Environment · Finances · Education.
 - **Family (private):** custody & co-parenting case management: parenting calendar (scheduled vs actual,
   proposals), append-only chronology and comms log, evidence index, issue register, attorney questions, parenting-plan
   positions, and a Tier 1 action plan pinned to the top of Today ([details](docs/family.md)).
+- **Mission:** the year scorecard: earnings on a seasonal pace (floor / target / stretch), KPIs, weekly lead
+  actions with a relentless streak, non-negotiables, noise, milestones; shown on Today ([details](docs/mission.md)).
 - **Studio:** content creation run like a job: pieces from idea to posted (disclosure required for brand
   content), brands with follow-ups, and today's shoots, posts and follow-ups ([details](docs/studio.md)).
 - **Tasks by pillar:** All tasks opens grouped by pillar, then overdue / this week / later / no date / waiting,

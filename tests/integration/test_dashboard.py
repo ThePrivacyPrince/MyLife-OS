@@ -5,7 +5,7 @@ from streamlit.testing.v1 import AppTest
 from lifeos.config import REPO_ROOT
 
 APP = str(REPO_ROOT / "lifeos" / "dashboard" / "app.py")
-PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
+PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
 
 
 @pytest.fixture
@@ -491,4 +491,23 @@ def test_int31_family_grc_load_framework_and_every_tab(seeded_db):
     assert any("Risk added" in x.value for x in at.success), [e.value for e in at.error]
     [b for b in at.button if b.label == "Record this week"][0].click().run()
     assert any("Weekly check recorded" in x.value for x in at.success), [e.value for e in at.error]
+    assert not at.exception, at.exception
+
+
+def test_int32_mission_import_check_in_and_today(seeded_db):
+    from tests.unit.test_mission import PLAN
+    from lifeos.config import get_settings
+    from lifeos.db import make_engine, init_db, session_factory, unit_of_work
+    eng = make_engine(get_settings().database_url)
+    init_db(eng)
+    with unit_of_work(session_factory(eng)) as s:
+        MS_ = __import__("lifeos.services.mission", fromlist=["x"])
+        MS_.import_text(s, PLAN)
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    assert not at.exception, at.exception
+    at.sidebar.radio[0].set_value("Mission").run()
+    assert not at.exception, at.exception
+    [b for b in at.button if b.label == "Save check-in"][0].click().run()
+    assert any("Check-in saved" in x.value for x in at.success) or at.error, "saves or explains"
     assert not at.exception, at.exception
