@@ -37,6 +37,7 @@ from lifeos.services import studio as ST
 from lifeos.services import capital as CP
 from lifeos.services import family as F
 from lifeos.services import mission as MS
+from lifeos.services import principles as PR
 from lifeos.engines import jobprep as JP
 from lifeos.engines import learning as LRN
 from lifeos.engines import acquisition as AQ
@@ -99,7 +100,7 @@ def val(key: str, default=None):
 st.sidebar.title("◎ LIFE OS")
 # Today is home; everything else A-Z
 PAGES = ["Today"] + sorted(["Add", "All tasks", "Capital", "Deals", "Family", "Jobs", "Money", "Plan", "Planner",
-                            "Mission", "Recurring", "Review", "Studio", "Timeline", "University"], key=str.lower)
+                            "Mission", "Principles", "Recurring", "Review", "Studio", "Timeline", "University"], key=str.lower)
 page = st.sidebar.radio("View", PAGES, label_visibility="collapsed", key="nav")
 day: dt.date = st.sidebar.date_input("Planning date", value=get_settings().today())
 pillar_filter = st.sidebar.multiselect("Pillars", list(ICON), format_func=lambda c: f"{ICON[c]} {c}")
@@ -963,6 +964,7 @@ def debt_playbook() -> None:
 
 def page_money() -> None:
     st.title("💰 Money")
+    page_principle("money")
     st.caption("Track what you set aside, pay down and spend. LIFE OS tracks money - it never moves it, so record "
                "what you actually did. Each area has its own tab, so nothing gets mixed together.")
     from sqlalchemy import select as _sel
@@ -1219,6 +1221,7 @@ def DC_set_ask(s_, c, plan, script: str):
 
 def page_deals() -> None:
     st.title("🛥️ Deals")
+    page_principle("business")
     st.caption("Find, check and compare used equipment before you buy. Facts you don't know stay unknown, and a "
                "seller saying 'it runs' is never treated as proof.")
     cfg = Q.settings(s)
@@ -1512,6 +1515,7 @@ def card_answer(card_key: str, correct: bool) -> None:
 
 def page_university() -> None:
     st.title("🎓 The Personal University")
+    page_principle("learning")
     sem = UNI.current_semester(day)
     checked = UNI.checked_sources(s)
     minutes, low = UNI.review_budget(s, day)
@@ -2333,6 +2337,7 @@ def story_form(x=None) -> None:
 
 def page_jobs() -> None:
     st.title("💼 Job Prep")
+    page_principle("career")
     open_roles = JB.roles(s)
     soon = JB.coming_up(s, day, 14)
     c = st.columns(4)
@@ -2480,6 +2485,7 @@ def brand_card(b) -> None:
 
 def page_studio() -> None:
     st.title("🎬 Studio")
+    page_principle("studio")
     st.caption("Run it like a job: shoot what's planned, post on schedule, and turn every post into the next brand conversation.")
     sb = ST.scoreboard(s, day)
     m = st.columns(4)
@@ -2636,6 +2642,7 @@ def phase_card(v, phases_all) -> None:
 
 def page_capital() -> None:
     st.title("🧭 Capital Plan")
+    page_principle("capital")
     st.caption("Where every dollar goes, phase by phase, based on the income you expect. Bars fill as you set money "
                "aside or pay in Money - so the plan always reflects what really happened.")
     r = CP.report(s, day)
@@ -3090,6 +3097,7 @@ def grc_law() -> None:
 
 def page_family() -> None:
     st.title("👨‍👦 Family")
+    page_principle("family")
     st.caption("🔒 Private. Custody and co-parenting records live only in your local database - never in Git, never "
                "sent anywhere. Facts, dates and evidence only. This organizes your case; it isn't legal advice.")
     lo = day.replace(day=1)
@@ -3256,6 +3264,7 @@ def page_mission() -> None:
         return
     c = r.config
     st.title(f"🏆 {c['name']}")
+    page_principle("career")
     for line in c.get("philosophy", [])[:3]:
         st.caption(f"_{line}_")
     lv = {k: M.money(v) for k, v in c["levels"].items()}
@@ -3350,6 +3359,117 @@ def page_mission() -> None:
                 lambda s, t_=text: MS.import_text(s, t_), "Mission updated"))
 
 
+# ------------------------------------------------------------------ principles
+def _esc(t: str) -> str:
+    import html
+    return html.escape(t or "")
+
+
+def principle_card(p, *, label: str = "", big: bool = False, lived: bool = False) -> None:
+    """A designed card: domain accent bar, serif quote, the why underneath."""
+    icon, name, color = PR.DOMAINS.get(p.domain, PR.DOMAINS["identity"])
+    tier = "🔒 Core" if p.tier == "core" else "✏️ Working"
+    head = " · ".join(x for x in (label, f"{icon} {name}", tier, "✔ lived today" if lived else "") if x)
+    size, pad = ("27px", "22px 26px") if big else ("19px", "14px 18px")
+    why = f'<div style="font-size:14px;color:#5b615d;margin-top:6px;line-height:1.45">{_esc(p.why)}</div>' if p.why else ""
+    src = (f'<div style="font-size:12px;color:#8a8f8b;margin-top:6px">— {_esc(p.source)}</div>' if p.source else "")
+    st.markdown(
+        f'<div style="border-radius:14px;padding:{pad};margin:4px 0 10px;border-left:6px solid {color};'
+        f'background:linear-gradient(135deg,{color}1f,{color}06);">'
+        f'<div style="font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:{color};font-weight:700">{_esc(head)}</div>'
+        f'<div style="font-family:Georgia,\'Times New Roman\',serif;font-size:{size};line-height:1.3;color:#1f2421;'
+        f'margin-top:8px">“{_esc(p.text)}”</div>{why}{src}</div>', unsafe_allow_html=True)
+
+
+def principle_of_the_day(where: str = "today") -> None:
+    p = PR.of_the_day(s, day)
+    if p is None:
+        return
+    lived = PR.lived_today(s, p.id, day)
+    principle_card(p, label="Principle of the day", big=True, lived=lived)
+    if not lived:
+        st.button("✔ I lived this today", key=f"prn_live_{where}", on_click=act, args=(
+            lambda s, i=p.id: PR.live(s, i, day), "Logged - that's who you are"))
+
+
+def page_principle(domain: str) -> None:
+    """The domain's principle for today, at the top of its page."""
+    p = PR.of_the_day(s, day, domain)
+    if p is not None:
+        principle_card(p, label="Today, here")
+
+
+def page_principles() -> None:
+    st.title("🧭 Principles")
+    st.caption("What you stand on - the same on good days and bad ones. 🔒 Core principles are sealed: the words "
+               "never change; they can only be retired with a reason on record. ✏️ Working principles are still being "
+               "tested - seal one once you've proven it.")
+    principle_of_the_day("principles")
+    rows = PR.active(s)
+    week = day - dt.timedelta(days=day.weekday())
+    m = st.columns(4)
+    m[0].metric("🔒 Core", sum(p.tier == "core" for p in rows))
+    m[1].metric("✏️ Working", sum(p.tier == "working" for p in rows))
+    m[2].metric("Lived this week", PR.lived_count(s, since=week))
+    m[3].metric("Domains covered", len({p.domain for p in rows}), help=f"of {len(PR.DOMAINS)}")
+    with st.expander("➕ Add a principle", expanded=not rows):
+        st.text_input("The principle - one sentence you'd stand on", key="pr_text",
+                      placeholder="e.g. Buy equipment only when the business can afford it.")
+        st.text_area("Why you stand on it (you'll need this on the hard days)", key="pr_why", height=80)
+        c = st.columns(3)
+        c[0].selectbox("Domain", list(PR.DOMAINS), key="pr_dom",
+                       format_func=lambda d: f"{PR.DOMAINS[d][0]} {PR.DOMAINS[d][1]}")
+        c[1].selectbox("Tier", list(PR.TIERS), index=1, key="pr_tier", format_func=lambda t: PR.TIERS[t])
+        c[2].text_input("Source (optional)", key="pr_src", placeholder="a book, a person, a hard lesson")
+        st.button("Add principle", type="primary", key="pr_add", on_click=act, args=(lambda s: PR.add(
+            s, val("pr_text", ""), day, why=val("pr_why", ""), domain=val("pr_dom"), tier=val("pr_tier"),
+            source=val("pr_src", "")), "Principle added"))
+    opts = ["all"] + [d for d in PR.DOMAINS if any(p.domain == d for p in rows)]
+    SS.setdefault("pr_filter", "all")
+    pick = st.segmented_control("Domain", opts, key="pr_filter", label_visibility="collapsed",
+                                format_func=lambda d: "All" if d == "all" else f"{PR.DOMAINS[d][0]} {PR.DOMAINS[d][1]}") or "all"
+    shown = [p for p in rows if pick == "all" or p.domain == pick]
+    cols = st.columns(2)
+    for i, p in enumerate(shown):
+        with cols[i % 2]:
+            principle_card(p, lived=PR.lived_today(s, p.id, day))
+            c = st.columns([1, 1, 2])
+            if not PR.lived_today(s, p.id, day):
+                c[0].button("✔ Lived", key=f"prl{p.id}", on_click=act, args=(
+                    lambda s, i=p.id: PR.live(s, i, day), "Logged"))
+            with c[1].popover("⋯"):
+                if p.tier == "working":
+                    st.text_input("Principle", value=p.text, key=f"pre{p.id}")
+                st.text_area("Why", value=p.why, key=f"prw{p.id}", height=80)
+                st.selectbox("Domain", list(PR.DOMAINS), index=list(PR.DOMAINS).index(p.domain), key=f"prd{p.id}",
+                             format_func=lambda d: f"{PR.DOMAINS[d][0]} {PR.DOMAINS[d][1]}")
+                st.button("Save", key=f"prs{p.id}", on_click=act, args=(lambda s, i=p.id, t=p.tier: PR.edit(
+                    s, i, text=val(f"pre{i}") if t == "working" else None, why=val(f"prw{i}", ""),
+                    domain=val(f"prd{i}")), "Saved"))
+                if p.tier == "working":
+                    st.button("🔒 Seal as core", key=f"prk{p.id}", on_click=act, args=(
+                        lambda s, i=p.id: PR.seal(s, i, day), "Sealed - this one doesn't change"))
+                st.divider()
+                st.text_input("Reason to retire" + (" (core: a full sentence)" if p.tier == "core" else ""),
+                              key=f"prr{p.id}")
+                st.button("Retire", key=f"prx{p.id}", on_click=act, args=(
+                    lambda s, i=p.id: PR.retire(s, i, val(f"prr{i}", "")), "Retired - kept on record"))
+            n = PR.lived_count(s, p.id)
+            if n:
+                c[2].caption(f"lived {n} day(s)")
+    old = PR.retired(s)
+    if old:
+        with st.expander(f"Retired ({len(old)}) - kept on record"):
+            for p in old:
+                st.markdown(f"- ~~{p.text}~~ :gray[· {PR.TIERS[p.tier]} · why retired: {p.retired_reason}]")
+    with st.expander("📥 Import principles"):
+        up = st.file_uploader("Principles file (.yaml)", type=["yaml", "yml", "txt"], key="pr_up")
+        if up is not None:
+            text = up.getvalue().decode("utf-8", errors="replace")
+            st.button(f"Import {up.name}", key="pr_imp", on_click=act, args=(
+                lambda s, t_=text: PR.import_text(s, t_, day), "Principles imported"))
+
+
 def page_planner() -> None:
     a, v = _pl_anchor(), _pl_view()
     top = st.columns([2.6, 0.55, 0.9, 0.55, 3.4])
@@ -3378,6 +3498,7 @@ def page_today() -> None:
     s.commit()
     review = review_day(s, day)
     st.title(f"{day:%A, %B %d}")
+    principle_of_the_day()
     c = st.columns(4)
     c[0].metric("P1 open", len(plan.queue[1]))
     c[1].metric("Done today", len(review.completed))
@@ -4182,6 +4303,6 @@ def page_review() -> None:
         lambda s: save_review(s, day, val("rv_note", "")), "Review saved"))
 
 
-{"Today": page_today, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Money": page_money, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
+{"Today": page_today, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Principles": page_principles, "Money": page_money, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
  "Review": page_review}[page]()
 s.close()

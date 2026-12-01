@@ -921,3 +921,31 @@ class MissionMilestone(Base):
     title: Mapped[str] = mapped_column(String(300))
     engine: Mapped[str] = mapped_column(String(12), default="")
     done_on: Mapped[dt.date | None] = mapped_column(Date)
+
+
+# ---------------------------------------------------------------- principles
+class Principle(Base):
+    """A principle you live by. Core principles are sealed: their words never change; they can only be retired,
+    with a reason. Working principles are being tested and can still be edited."""
+
+    __tablename__ = "principles"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    text: Mapped[str] = mapped_column(String(300))
+    why: Mapped[str] = mapped_column(Text, default="")
+    domain: Mapped[str] = mapped_column(String(16), default="identity")
+    tier: Mapped[str] = mapped_column(String(8), default="working")  # core | working
+    source: Mapped[str] = mapped_column(String(200), default="")
+    status: Mapped[str] = mapped_column(String(8), default="active")  # active | retired
+    retired_reason: Mapped[str] = mapped_column(Text, default="")
+    created_on: Mapped[dt.date] = mapped_column(Date)
+    sealed_on: Mapped[dt.date | None] = mapped_column(Date)
+
+
+class PrincipleLog(Base):
+    """'I lived this today' - one per principle per day."""
+
+    __tablename__ = "principle_log"
+    __table_args__ = (UniqueConstraint("day", "principle_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[dt.date] = mapped_column(Date)
+    principle_id: Mapped[int] = mapped_column(ForeignKey("principles.id"))

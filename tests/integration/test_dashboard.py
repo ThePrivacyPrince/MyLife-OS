@@ -5,7 +5,7 @@ from streamlit.testing.v1 import AppTest
 from lifeos.config import REPO_ROOT
 
 APP = str(REPO_ROOT / "lifeos" / "dashboard" / "app.py")
-PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
+PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Principles", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
 
 
 @pytest.fixture
@@ -511,3 +511,20 @@ def test_int32_mission_import_check_in_and_today(seeded_db):
     [b for b in at.button if b.label == "Save check-in"][0].click().run()
     assert any("Check-in saved" in x.value for x in at.success) or at.error, "saves or explains"
     assert not at.exception, at.exception
+
+
+def test_int33_principles_add_seal_live_and_banner(seeded_db):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    at.sidebar.radio[0].set_value("Principles").run()
+    assert not at.exception, at.exception
+    at.text_input(key="pr_text").set_value("Selective, not scattered.")
+    at.text_area(key="pr_why").set_value("Focus compounds.")
+    at.selectbox(key="pr_tier").set_value("core")
+    [b for b in at.button if b.label == "Add principle"][0].click().run()
+    assert any("Principle added" in x.value for x in at.success), [e.value for e in at.error]
+    [b for b in at.button if b.label == "✔ I lived this today"][0].click().run()
+    assert any("Logged" in x.value for x in at.success)
+    at.sidebar.radio[0].set_value("Today").run()
+    assert not at.exception
+    assert any("Selective, not scattered" in m.value for m in at.markdown)
