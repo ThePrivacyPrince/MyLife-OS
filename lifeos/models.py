@@ -949,3 +949,27 @@ class PrincipleLog(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     day: Mapped[dt.date] = mapped_column(Date)
     principle_id: Mapped[int] = mapped_column(ForeignKey("principles.id"))
+
+
+# ---------------------------------------------------------------- decision log
+class Decision(Base):
+    """A decision, big or micro, and the hard truth: did it move you toward your goals or away from them?"""
+
+    __tablename__ = "decisions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[dt.datetime] = mapped_column(DateTime)            # local time it was made
+    day: Mapped[dt.date] = mapped_column(Date)
+    text: Mapped[str] = mapped_column(String(300))
+    direction: Mapped[str] = mapped_column(String(8))            # toward | away | neutral
+    domain: Mapped[str] = mapped_column(String(16), default="identity")
+    kind: Mapped[str] = mapped_column(String(6), default="micro")  # micro | major
+    money_in: Mapped[Decimal | None] = mapped_column(DecimalText)
+    money_out: Mapped[Decimal | None] = mapped_column(DecimalText)
+    minutes: Mapped[int | None] = mapped_column(Integer)
+    better_move: Mapped[str] = mapped_column(Text, default="")   # what the $200K version would have done
+    expected: Mapped[str] = mapped_column(Text, default="")      # major: what you expect to happen
+    review_on: Mapped[dt.date | None] = mapped_column(Date)      # major: when to look back
+    outcome: Mapped[str] = mapped_column(Text, default="")
+    quality: Mapped[str | None] = mapped_column(String(8))       # good | bad - the decision, not the luck
+    regraded_from: Mapped[str | None] = mapped_column(String(8))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)

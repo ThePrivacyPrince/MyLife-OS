@@ -5,7 +5,7 @@ from streamlit.testing.v1 import AppTest
 from lifeos.config import REPO_ROOT
 
 APP = str(REPO_ROOT / "lifeos" / "dashboard" / "app.py")
-PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Principles", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
+PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Principles", "Decisions", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
 
 
 @pytest.fixture
@@ -528,3 +528,18 @@ def test_int33_principles_add_seal_live_and_banner(seeded_db):
     at.sidebar.radio[0].set_value("Today").run()
     assert not at.exception
     assert any("Selective, not scattered" in m.value for m in at.markdown)
+
+
+def test_int34_quick_decision_from_today_and_decisions_page(seeded_db):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    at.text_input(key="qdtodayt").set_value("Hungry - did 1 DoorDash for food")
+    at.radio(key="qdtodayd").set_value("neutral")
+    at.text_input(key="qdtodaymi").set_value("16")
+    at.text_input(key="qdtodayb").set_value("3 more dashes, stack $50")
+    [b for b in at.button if b.label == "Log"][0].click().run()
+    assert any("Logged" in x.value for x in at.success), [e.value for e in at.error]
+    assert not at.exception, at.exception
+    at.sidebar.radio[0].set_value("Decisions").run()
+    assert not at.exception, at.exception
+    assert any("DoorDash" in m.value for m in at.markdown)

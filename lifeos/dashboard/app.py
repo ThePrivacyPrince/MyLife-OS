@@ -38,6 +38,7 @@ from lifeos.services import capital as CP
 from lifeos.services import family as F
 from lifeos.services import mission as MS
 from lifeos.services import principles as PR
+from lifeos.services import decisions as DL
 from lifeos.engines import jobprep as JP
 from lifeos.engines import learning as LRN
 from lifeos.engines import acquisition as AQ
@@ -99,7 +100,7 @@ def val(key: str, default=None):
 # ------------------------------------------------------------------ sidebar
 st.sidebar.title("◎ LIFE OS")
 # Today is home; everything else A-Z
-PAGES = ["Today"] + sorted(["Add", "All tasks", "Capital", "Deals", "Family", "Jobs", "Money", "Plan", "Planner",
+PAGES = ["Today"] + sorted(["Add", "All tasks", "Capital", "Deals", "Decisions", "Family", "Jobs", "Money", "Plan", "Planner",
                             "Mission", "Principles", "Recurring", "Review", "Studio", "Timeline", "University"], key=str.lower)
 page = st.sidebar.radio("View", PAGES, label_visibility="collapsed", key="nav")
 day: dt.date = st.sidebar.date_input("Planning date", value=get_settings().today())
@@ -3236,6 +3237,12 @@ def mission_check_in(c: dict, default_week: dt.date) -> None:
     st.markdown("**🔇 Noise** - did any of these take your time?")
     for i, nz in enumerate(c.get("noise", [])):
         st.checkbox(nz, value=bool(ex.get(f"noise:{i}")), key=f"{k}nz{i}")
+    _dw = DL.summarize(DL.between(s, wk, wk + dt.timedelta(days=6)))
+    if _dw.total:
+        st.caption(f"🧠 Decisions this week: {_dw.toward} toward · {_dw.away} away"
+                   + (f" · alignment {round(_dw.alignment * 100)}%" if _dw.alignment is not None else "")
+                   + (f" · side money +{M.fmt(_dw.money_in)} (count it under Other income if it's real income)"
+                      if _dw.money_in else ""))
     note = MS.get_week(s, wk).note if MS.get_week(s, wk) else ""
     st.text_area("Biggest win · what got in the way · the one thing you'll do differently", value=note, key=f"{k}note")
 
@@ -3470,6 +3477,151 @@ def page_principles() -> None:
                 lambda s, t_=text: PR.import_text(s, t_, day), "Principles imported"))
 
 
+# ------------------------------------------------------------------ decision log
+def _now_on(d: dt.date) -> dt.datetime:
+    """The current local time, on the planning date."""
+    now = dt.datetime.now(get_settings().tz).replace(tzinfo=None)
+    return dt.datetime.combine(d, now.time())
+
+
+def quick_decision(where: str) -> None:
+    """One line, one tap. Details are optional."""
+    k = f"qd{where}"
+    with st.form(k, clear_on_submit=True, border=True):
+        c = st.columns([5, 3, 1])
+        c[0].text_input("Decision", key=f"{k}t", label_visibility="collapsed",
+                        placeholder="🧠 What did I just decide?  e.g. Hungry, did 1 DoorDash for food")
+        c[1].radio("Direction", list(DL.DIRECTIONS), key=f"{k}d", horizontal=True, label_visibility="collapsed",
+                   format_func=lambda x: DL.DIRECTIONS[x], index=None)
+        with st.expander("+ money · time · area · the better move"):
+            cc = st.columns(4)
+            cc[0].text_input("$ in", key=f"{k}mi", placeholder="16")
+            cc[1].text_input("$ out", key=f"{k}mo", placeholder="16")
+            cc[2].number_input("Minutes", min_value=0, max_value=1440, value=0, step=5, key=f"{k}min")
+            cc[3].selectbox("Area", list(PR.DOMAINS), key=f"{k}a",
+                            format_func=lambda d: f"{PR.DOMAINS[d][0]} {PR.DOMAINS[d][1]}")
+            st.text_input("The $200K move would have been…", key=f"{k}b",
+                          placeholder="e.g. 3 more dashes, stack $50 toward Phase 1")
+        c[2].form_submit_button("Log", type="primary", on_click=act, args=(lambda s: DL.log(
+            s, val(f"{k}t", ""), val(f"{k}d") or "", _now_on(day), domain=val(f"{k}a", "identity"),
+            money_in=val(f"{k}mi"), money_out=val(f"{k}mo"), minutes=val(f"{k}min"), better_move=val(f"{k}b", "")),
+            "Logged - honest beats perfect"))
+
+
+def decision_row(d, key: str) -> None:
+    icon = DL.DIRECTIONS[d.direction].split()[0]
+    bits = [f"{d.at:%-I:%M %p}" if d.day == day else f"{d.at:%a %b %d · %-I:%M %p}",
+            f"{PR.DOMAINS.get(d.domain, ('•', ''))[0]}"]
+    if d.money_in:
+        bits.append(f":green[+{M.fmt(d.money_in)}]")
+    if d.money_out:
+        bits.append(f":red[−{M.fmt(d.money_out)}]")
+    if d.minutes:
+        bits.append(f"{d.minutes} min")
+    if d.regraded_from:
+        bits.append(f"regraded from {d.regraded_from}")
+    c = st.columns([8, 1])
+    c[0].markdown(f"{icon} **{d.text}**" + (" :violet-badge[major]" if d.kind == "major" else "") +
+                  f"  \n:gray[{' · '.join(bits)}]" + (f"  \n↳ _$200K move: {d.better_move}_" if d.better_move else ""))
+    with c[1].popover("⋯"):
+        st.radio("Honest second look", list(DL.DIRECTIONS), index=list(DL.DIRECTIONS).index(d.direction),
+                 key=f"{key}rg{d.id}", format_func=lambda x: DL.DIRECTIONS[x])
+        st.text_input("The $200K move", value=d.better_move, key=f"{key}bm{d.id}")
+        st.button("Save", key=f"{key}sv{d.id}", on_click=act, args=(lambda s, i=d.id: DL.regrade(
+            s, i, val(f"{key}rg{i}"), val(f"{key}bm{i}", "")), "Updated"))
+        st.button("Delete (logged by mistake)", key=f"{key}rm{d.id}", on_click=act, args=(
+            lambda s, i=d.id: DL.remove(s, i), "Removed"))
+
+
+def _bars(counter, order=None) -> None:
+    total = sum(counter.values())
+    if not total:
+        st.caption("Nothing yet.")
+        return
+    keys = order or [k for k, _ in counter.most_common()]
+    for k in keys:
+        if counter.get(k):
+            st.progress(counter[k] / total, text=f"{k}: {counter[k]}")
+
+
+def page_decisions() -> None:
+    st.title("🧠 Decisions")
+    page_principle("identity")
+    st.caption("Catch yourself when your actions don't match your goals. Log any decision - micro or major - in one "
+               "line, and grade it honestly: toward, away or neutral.")
+    quick_decision("page")
+    today_rows = DL.between(s, day, day)
+    week_lo = day - dt.timedelta(days=day.weekday())
+    week_rows = DL.between(s, week_lo, day)
+    st_d, st_w = DL.summarize(today_rows), DL.summarize(week_rows)
+    pct = lambda x: "-" if x is None else f"{round(x * 100)}%"
+    m = st.columns(4)
+    m[0].metric("Today's alignment", pct(st_d.alignment), help=f"{st_d.toward} toward · {st_d.away} away · "
+                f"{st_d.neutral} neutral")
+    m[1].metric("This week", pct(st_w.alignment), help=f"{st_w.toward} toward · {st_w.away} away")
+    m[2].metric("Toward streak", f"{DL.toward_streak(s, day)} day(s)", help="Days in a row where toward beat away.")
+    m[3].metric("Money from decisions (week)", f"+{M.fmt(st_w.money_in)} / −{M.fmt(st_w.money_out)}")
+    due = DL.due_reviews(s, day)
+    if due:
+        st.warning(f"⏰ {len(due)} major decision(s) due for review - see the Major tab.")
+    tabs = st.tabs(["📅 Today", "📊 This week", "⚖️ Major decisions", "🗂️ History"])
+    with tabs[0]:
+        if not today_rows:
+            st.caption("No decisions logged today. Start with the last one you made.")
+        for d in today_rows:
+            decision_row(d, "t")
+        st.caption("At night: open ⋯ on anything you graded too kindly. 'Neutral' at 2 pm is often 'away' at 10 pm.")
+    with tabs[1]:
+        c = st.columns(3)
+        with c[0]:
+            st.markdown("**When 'away' happens**")
+            _bars(st_w.away_by_part, [p for p, _ in DL.PARTS])
+        with c[1]:
+            st.markdown("**Where it happens**")
+            _bars(type(st_w.away_by_domain)({f"{PR.DOMAINS[k][0]} {PR.DOMAINS[k][1]}": v
+                                              for k, v in st_w.away_by_domain.items()}))
+        with c[2]:
+            st.markdown("**Which days**")
+            _bars(st_w.away_by_weekday)
+        if st_w.away_minutes:
+            st.caption(f"⏳ {st_w.away_minutes} minutes went to 'away' decisions this week.")
+        moves = [d for d in week_rows if d.better_move]
+        if moves:
+            st.markdown("**Your better moves** - what the $200K version would have done this week")
+            for d in moves:
+                st.markdown(f"- {DL.DIRECTIONS[d.direction].split()[0]} {d.text} → **{d.better_move}**")
+    with tabs[2]:
+        st.caption("Big calls: write what you expect and when you'll check. Later, judge the decision on what you knew "
+                   "then - a good decision can have a bad outcome, and luck isn't skill.")
+        with st.expander("➕ Log a major decision", expanded=not due):
+            st.text_input("The decision", key="md_t")
+            cc = st.columns(3)
+            cc[0].selectbox("Direction", list(DL.DIRECTIONS), key="md_d", format_func=lambda x: DL.DIRECTIONS[x])
+            cc[1].selectbox("Area", list(PR.DOMAINS), key="md_a", format_func=lambda d: f"{PR.DOMAINS[d][0]} {PR.DOMAINS[d][1]}")
+            cc[2].date_input("Review on", value=day + dt.timedelta(days=30), key="md_r")
+            st.text_area("What I expect to happen (and why)", key="md_e", height=80)
+            st.button("Log major decision", key="md_b", type="primary", on_click=act, args=(lambda s: DL.log(
+                s, val("md_t", ""), val("md_d"), _now_on(day), domain=val("md_a"), kind="major",
+                expected=val("md_e", ""), review_on=val("md_r")), "Major decision logged - review date set"))
+        for d in due:
+            with st.container(border=True):
+                st.markdown(f"⏰ **{d.text}** :gray[· decided {d.day:%b %d} · expected: {d.expected}]")
+                st.text_area("What actually happened?", key=f"mo{d.id}", height=70)
+                st.radio("Given what I knew then, the decision was…", ["good", "bad"], key=f"mq{d.id}", horizontal=True)
+                st.button("Save review", key=f"ms{d.id}", on_click=act, args=(lambda s, i=d.id: DL.review(
+                    s, i, val(f"mo{i}", ""), val(f"mq{i}")), "Reviewed"))
+        done = [d for d in DL.between(s, day - dt.timedelta(days=400), day) if d.kind == "major" and d not in due]
+        for d in done:
+            q = {"good": "✅ good call", "bad": "❌ bad call", None: f"review {d.review_on:%b %d}" if d.review_on else ""}[d.quality]
+            st.markdown(f"- **{d.text}** :gray[· {d.day:%b %d} · {q}]" + (f"  \n  ↳ {d.outcome}" if d.outcome else ""))
+    with tabs[3]:
+        q = st.text_input("Search", key="dh_q", placeholder="Search your decisions", label_visibility="collapsed")
+        rows = [d for d in DL.between(s, day - dt.timedelta(days=365), day)
+                if not q or q.lower() in (d.text + " " + d.better_move).lower()]
+        for d in rows[:100]:
+            decision_row(d, "h")
+
+
 def page_planner() -> None:
     a, v = _pl_anchor(), _pl_view()
     top = st.columns([2.6, 0.55, 0.9, 0.55, 3.4])
@@ -3499,6 +3651,11 @@ def page_today() -> None:
     review = review_day(s, day)
     st.title(f"{day:%A, %B %d}")
     principle_of_the_day()
+    quick_decision("today")
+    _dd = DL.summarize(DL.between(s, day, day))
+    if _dd.total:
+        st.caption(f"🧠 Today: {_dd.toward} ⬆️ · {_dd.away} ⬇️ · {_dd.neutral} ➖" + (f" · alignment {round(_dd.alignment * 100)}%"
+                   if _dd.alignment is not None else "") + " - Decisions page")
     c = st.columns(4)
     c[0].metric("P1 open", len(plan.queue[1]))
     c[1].metric("Done today", len(review.completed))
@@ -4303,6 +4460,6 @@ def page_review() -> None:
         lambda s: save_review(s, day, val("rv_note", "")), "Review saved"))
 
 
-{"Today": page_today, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Principles": page_principles, "Money": page_money, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
+{"Today": page_today, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Principles": page_principles, "Money": page_money, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
  "Review": page_review}[page]()
 s.close()
