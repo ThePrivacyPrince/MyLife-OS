@@ -450,9 +450,10 @@ class ImpulseCheck(Base):
     day: Mapped[dt.date] = mapped_column(Date)
     item: Mapped[str] = mapped_column(String(160))
     price: Mapped[Decimal] = mapped_column(DecimalText)
-    decision: Mapped[str] = mapped_column(String(12))  # skip | wishlist | buy
+    decision: Mapped[str] = mapped_column(String(12))  # skip | wishlist | buy | waiting
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    wait_until: Mapped[dt.datetime | None] = mapped_column(DateTime)  # the waiting rule: no buying before this
 
 
 class UserSetting(Base):
@@ -973,3 +974,28 @@ class Decision(Base):
     quality: Mapped[str | None] = mapped_column(String(8))       # good | bad - the decision, not the luck
     regraded_from: Mapped[str | None] = mapped_column(String(8))
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
+# ---------------------------------------------------------------- keep (money habits)
+class MoneyMeeting(Base):
+    """The 10-minute weekly money meeting: earned, kept, wasted, what's coming."""
+
+    __tablename__ = "money_meetings"
+    week_start: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    held_on: Mapped[dt.date] = mapped_column(Date)
+    earned: Mapped[Decimal] = mapped_column(DecimalText)
+    kept: Mapped[Decimal] = mapped_column(DecimalText)
+    wasted: Mapped[Decimal] = mapped_column(DecimalText, default=Decimal(0))
+    wasted_on: Mapped[str] = mapped_column(Text, default="")
+    upcoming: Mapped[str] = mapped_column(Text, default="")
+
+
+class HabitCheck(Base):
+    """A habit you tick yourself (e.g. 'no unplanned spending today')."""
+
+    __tablename__ = "habit_checks"
+    __table_args__ = (UniqueConstraint("day", "key"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[dt.date] = mapped_column(Date)
+    key: Mapped[str] = mapped_column(String(24))
+    kept: Mapped[bool] = mapped_column(Boolean)

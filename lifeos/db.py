@@ -44,6 +44,7 @@ ADDITIVE_COLUMNS = [
     ("funds", "settle_open", "VARCHAR(40)"),
     ("funds", "settle_target", "VARCHAR(40)"),
     ("funds", "settle_walkaway", "VARCHAR(40)"),
+    ("impulse_checks", "wait_until", "DATETIME"),
 ]
 
 

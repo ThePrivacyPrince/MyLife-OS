@@ -39,6 +39,8 @@ from lifeos.services import family as F
 from lifeos.services import mission as MS
 from lifeos.services import principles as PR
 from lifeos.services import decisions as DL
+from lifeos.services import keep as K
+from lifeos.models import MoneyMeeting as MoneyMeetingModel
 from lifeos.engines import jobprep as JP
 from lifeos.engines import learning as LRN
 from lifeos.engines import acquisition as AQ
@@ -683,6 +685,12 @@ def before_you_buy() -> None:
         behind = M.behind_protected(s, day)
         if behind:
             st.warning("Behind pace first: " + ", ".join(f.name for f in behind))
+        span, label = K.wait_for(amt)
+        if span is not None:
+            st.info(f"⏳ Waiting rule: a nonessential {M.fmt(amt)} purchase waits **{label}**. If you still want it "
+                    "then, it's a real decision, not an impulse.")
+            st.button(f"Start the {label} wait", key="byb_wait", type="primary", on_click=act, args=(
+                lambda s: K.start_wait(s, item, amt, _now_local()), f"On the waiting list - decide after {label}"))
         c = st.columns(3)
         c[0].button("Skip it - keep the money", key="byb_s", type="primary", on_click=act, args=(lambda s: M.impulse_check(
             s, item=item, price=amt, decision="skip", today=day), f"Kept {M.fmt(amt)} 💪"))
@@ -966,6 +974,8 @@ def debt_playbook() -> None:
 def page_money() -> None:
     st.title("💰 Money")
     page_principle("money")
+    keep_panel()
+    st.divider()
     st.caption("Track what you set aside, pay down and spend. LIFE OS tracks money - it never moves it, so record "
                "what you actually did. Each area has its own tab, so nothing gets mixed together.")
     from sqlalchemy import select as _sel
@@ -2644,6 +2654,7 @@ def phase_card(v, phases_all) -> None:
 def page_capital() -> None:
     st.title("🧭 Capital Plan")
     page_principle("capital")
+    vault_level_strip()
     st.caption("Where every dollar goes, phase by phase, based on the income you expect. Bars fill as you set money "
                "aside or pay in Money - so the plan always reflects what really happened.")
     r = CP.report(s, day)
@@ -3622,6 +3633,180 @@ def page_decisions() -> None:
             decision_row(d, "h")
 
 
+# ------------------------------------------------------------------ keep (money habits for ADHD)
+HB_ICON = {True: "✅", False: "❌", None: "⬜"}
+
+
+def _now_local() -> dt.datetime:
+    return dt.datetime.now(get_settings().tz).replace(tzinfo=None)
+
+
+def vault_level_strip() -> None:
+    lv = K.vault_level(s)
+    if K.vault(s) is None:
+        return
+    nxt = lv.level + 1
+    st.markdown(
+        f'<div style="border-radius:12px;padding:10px 16px;margin:2px 0 10px;background:#2f5d5014;'
+        f'border:1px solid #2f5d5033;font-size:15px">🏦 <b>Vault level {lv.level}</b> of {lv.max_level} · '
+        f'{M.fmt(lv.balance)} kept · <b>{M.fmt(lv.size - lv.into_level)}</b> to level {nxt}</div>',
+        unsafe_allow_html=True)
+    st.progress(lv.fraction, text=f"Level {nxt}: {M.fmt(lv.into_level)} of {M.fmt(lv.size)}")
+
+
+def habits_strip() -> None:
+    cols = st.columns(3)
+    for col, period, label in ((cols[0], "daily", "Today"), (cols[1], "weekly", "This week"), (cols[2], "monthly", "This month")):
+        with col.container(border=True):
+            st.markdown(f"**{label}**")
+            for key, (per, name, how) in K.HABITS.items():
+                if per != period:
+                    continue
+                stt = K.habit_status(s, key, day)
+                n = K.streak(s, key, day)
+                st.markdown(f"{HB_ICON[stt]} {name}" + (f" :orange[🔥 {n}]" if n else "") + f"  \n:gray[{how}]")
+                if key == "nospend" and stt is None:
+                    c = st.columns(2)
+                    c[0].button("✅ Yes", key="hb_ns_y", on_click=act, args=(lambda s: K.tick(s, "nospend", day, True), "Kept 💪"))
+                    c[1].button("❌ No", key="hb_ns_n", on_click=act, args=(lambda s: K.tick(s, "nospend", day, False),
+                                "Logged - honest beats perfect. Log it in Decisions with the better move."))
+
+
+def payday_autopilot() -> None:
+    cfg = K.settings(s)
+    st.caption(f"Payday is {K.WEEKDAYS[cfg['payday']]}. Enter the real take-home, move the money in your bank app, then "
+               "record it here. Cover food, gas, your son and urgent bills first if this week is tight.")
+    c = st.columns([1, 2])
+    c[0].text_input("Take-home this paycheck", key="pd_amt", placeholder="$")
+    raw = val("pd_amt", "")
+    if not raw:
+        return
+    try:
+        plan = K.split_plan(s, raw)
+    except Exception:
+        st.error("That isn't a number.")
+        return
+    cols = st.columns(4)
+    for col, (k, (icon, name, desc)) in zip(cols, K.BUCKETS.items()):
+        col.markdown(
+            f'<div style="border-radius:12px;padding:12px 14px;background:#f0eee8;min-height:128px">'
+            f'<div style="font-size:12px;color:#5b615d">{icon} {name} · {cfg["split"][k]}%</div>'
+            f'<div style="font-size:26px;font-weight:700;margin:4px 0">{M.fmt(plan[k])}</div>'
+            f'<div style="font-size:12px;color:#5b615d">{desc}</div></div>', unsafe_allow_html=True)
+    debts = DP.debts(s, "plan") + DP.debts(s, "settle")
+    target = DP.plan(s).target
+    ids = [f.id for f in debts]
+    c = st.columns([1, 1, 2])
+    c[0].text_input("Moved to the Vault", value=str(plan["vault"]), key="pd_va")
+    c[1].text_input("Paid to obligations", value=str(plan["obligations"]), key="pd_ob")
+    c[2].selectbox("Obligation paid", [None] + ids, key="pd_of",
+                   index=(ids.index(target.id) + 1) if target and target.id in ids else 0,
+                   format_func=lambda i: "- none this week" if i is None else next(f.name for f in debts if f.id == i))
+    st.button("✅ Record payday", type="primary", key="pd_go", on_click=act, args=(lambda s: K.record_payday(
+        s, raw, day, vault_amount=val("pd_va"), obligation_amount=val("pd_ob") if val("pd_of") else "0",
+        obligation_fund_id=val("pd_of")), "Payday recorded - Vault paid. Now leave it alone. That's the win."))
+    jobs = cfg.get("jobs") or []
+    if jobs:
+        st.caption("Every dollar has a job: " + " · ".join(f"**{j['source']}** → {j['job']}" for j in jobs))
+
+
+def money_meeting() -> None:
+    pre = K.meeting_prefill(s, day)
+    ex = s.get(MoneyMeetingModel, K.week_start(day))
+    st.caption("Ten minutes, four questions. Numbers you already recorded are filled in.")
+    c = st.columns(3)
+    c[0].text_input("1. How much did I earn?", value=str(ex.earned if ex else pre["earned"]), key="mm_e")
+    c[1].text_input("2. How much did I keep?", value=str(ex.kept if ex else pre["kept"]), key="mm_k",
+                    help="Money that went into the Vault this week.")
+    c[2].text_input("3. How much did I waste?", value=str(ex.wasted if ex else pre["wasted"]), key="mm_w",
+                    help="Pre-filled from 'away' decisions with money out.")
+    st.text_input("…on what?", value=ex.wasted_on if ex else "", key="mm_wo")
+    up = "\n".join(pre["upcoming"])
+    st.text_area("4. What obligations are coming up (next 14 days)?", value=ex.upcoming if ex else up, key="mm_u", height=90)
+    st.button("Save the meeting", type="primary", key="mm_go", on_click=act, args=(lambda s: K.hold_meeting(
+        s, day, earned=val("mm_e", "0"), kept=val("mm_k", "0"), wasted=val("mm_w", "0"),
+        wasted_on=val("mm_wo", ""), upcoming=val("mm_u", "")), "Meeting done - see you next week"))
+    rows = K.meetings(s)[-8:]
+    if rows:
+        rate = K.savings_rate(rows)
+        st.markdown(f"**Savings rate, last {len(rows)} week(s): {round(rate * 100) if rate is not None else '-'}%** "
+                    f":gray[· target {K.settings(s)['rate_target']}% · keeping, not just earning]")
+        st.dataframe([{"Week of": f"{r.week_start:%b %d}", "Earned": M.fmt(r.earned), "Kept": M.fmt(r.kept),
+                       "Rate": f"{round(r.kept / r.earned * 100)}%" if r.earned else "-", "Wasted": M.fmt(r.wasted)}
+                      for r in reversed(rows)], hide_index=True, use_container_width=True)
+
+
+def waiting_list() -> None:
+    rows = K.waiting(s)
+    if not rows:
+        st.caption("Nothing waiting. Over $50 → 24 h · over $100 → 72 h · over $500 → 7 days. Start a wait from 🧠 Before you buy.")
+        return
+    now = _now_local()
+    for w in rows:
+        left = w.wait_until - now
+        ready = left.total_seconds() <= 0
+        hrs = max(0, int(left.total_seconds() // 3600))
+        c = st.columns([4, 1, 1])
+        c[0].markdown(f"⏳ **{w.item}** · {M.fmt(w.price)} :gray[· " +
+                      ("wait's over - still want it?" if ready else f"{hrs // 24}d {hrs % 24}h left") + "]")
+        c[1].button("Skip it", key=f"wl_s{w.id}", on_click=act, args=(lambda s, i=w.id: K.resolve_wait(
+            s, i, "skip", _now_local()), f"Kept {M.fmt(w.price)} 💪"))
+        if ready:
+            c[2].button("Buy it", key=f"wl_b{w.id}", on_click=act, args=(lambda s, i=w.id: K.resolve_wait(
+                s, i, "buy", _now_local()), "Bought after waiting - that's a real decision"))
+
+
+def keep_settings() -> None:
+    cfg = K.settings(s)
+    st.markdown("**Payday split** (must total 100%)")
+    cols = st.columns(4)
+    for col, k in zip(cols, K.BUCKETS):
+        col.number_input(f"{K.BUCKETS[k][0]} {K.BUCKETS[k][1]} %", min_value=0, max_value=100, value=int(cfg["split"][k]),
+                         key=f"ks_{k}")
+    c = st.columns(4)
+    c[0].selectbox("Payday", list(range(7)), index=cfg["payday"], key="ks_pd", format_func=lambda i: K.WEEKDAYS[i])
+    c[1].text_input("Vault goal $", value=cfg["goal"], key="ks_goal")
+    c[2].text_input("Level size $", value=cfg["level"], key="ks_lv")
+    c[3].number_input("Savings-rate target %", 1, 100, int(cfg["rate_target"]), key="ks_rt")
+    st.markdown("**Every income source has a job**")
+    st.data_editor(cfg.get("jobs") or [{"source": "", "job": ""}], num_rows="dynamic", key="ks_jobs",
+                   use_container_width=True, column_config={"source": "Income source", "job": "Its job"})
+    def save(s):
+        ed = SS.get("ks_jobs") or {}
+        jobs = list(cfg.get("jobs") or [{"source": "", "job": ""}])
+        for i, ch in (ed.get("edited_rows") or {}).items():
+            jobs[int(i)] = {**jobs[int(i)], **ch}
+        jobs += ed.get("added_rows") or []
+        for i in sorted(ed.get("deleted_rows") or [], reverse=True):
+            jobs.pop(int(i))
+        K.configure(s, split={k: val(f"ks_{k}") for k in K.BUCKETS}, payday=val("ks_pd"), goal=val("ks_goal"),
+                    level=val("ks_lv"), rate_target=val("ks_rt"), jobs=jobs)
+    st.button("Save settings", key="ks_save", on_click=act, args=(save, "Saved"))
+    up = st.file_uploader("…or import a Keep settings file (.yaml)", type=["yaml", "yml", "txt"], key="ks_up")
+    if up is not None:
+        text = up.getvalue().decode("utf-8", errors="replace")
+        st.button(f"Import {up.name}", key="ks_imp", on_click=act, args=(lambda s, t_=text: K.import_text(s, t_),
+                                                                         "Keep settings imported"))
+
+
+def keep_panel() -> None:
+    st.markdown("### 🔑 Keep")
+    st.caption("A system that keeps money even when motivation is low: automate the good, add friction to the bad, "
+               "and make keeping a habit you can see.")
+    habits_strip()
+    pay = day.weekday() == K.settings(s)["payday"]
+    with st.expander("💵 Payday autopilot", expanded=pay):
+        payday_autopilot()
+    met = s.get(MoneyMeetingModel, K.week_start(day)) is not None
+    with st.expander("🗓️ 10-minute money meeting" + (" ✅" if met else ""), expanded=pay and not met):
+        money_meeting()
+    c = st.columns(2)
+    with c[0].expander(f"⏳ Waiting list ({len(K.waiting(s))})"):
+        waiting_list()
+    with c[1].expander("⚙️ Keep settings & income jobs"):
+        keep_settings()
+
+
 def page_planner() -> None:
     a, v = _pl_anchor(), _pl_view()
     top = st.columns([2.6, 0.55, 0.9, 0.55, 3.4])
@@ -3652,6 +3837,9 @@ def page_today() -> None:
     st.title(f"{day:%A, %B %d}")
     principle_of_the_day()
     quick_decision("today")
+    if day.weekday() == K.settings(s)["payday"]:
+        st.info("💵 **Payday.** Cover the necessities, move the Vault share, then leave it alone - Money → 🔑 Keep. "
+                "Then the 10-minute money meeting.", icon="🏦")
     _dd = DL.summarize(DL.between(s, day, day))
     if _dd.total:
         st.caption(f"🧠 Today: {_dd.toward} ⬆️ · {_dd.away} ⬇️ · {_dd.neutral} ➖" + (f" · alignment {round(_dd.alignment * 100)}%"

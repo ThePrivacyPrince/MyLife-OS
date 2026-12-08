@@ -1,5 +1,31 @@
 # Money
 
+## 🔑 Keep (top of the Money page)
+A system that keeps money even when motivation is low, built for ADHD: automate the good, add friction to the bad, and make keeping a habit you can see.
+
+- **Four accounts** (LIFE OS tracks them; it never moves money):
+  - **Operating:** everyday spending.
+  - **The Vault:** a separate bank, no debit card.
+  - **Obligations:** taxes, tickets, debts, commitments.
+  - **Business:** Jet Life and LND, kept apart from personal money.
+- **💵 Payday autopilot:**
+  - Enter the real take-home and it splits it by your percentages (default **60 Vault / 20 essentials / 15 obligations / 5 guilt-free**, exact to the cent).
+  - Move the money in your bank app, then **Record payday**. That records the Vault deposit, the obligation payment (default: your Debt-playbook target) and the income (for Capital's forecast vs actual).
+  - On payday, Today reminds you.
+- **Every income source has a job:** a small table (RXO → living expenses, the Vault and debt; stipend → reserves; …), shown on payday.
+- **⏳ Waiting rules:** nonessentials over **$50 wait 24 h, over $100 wait 72 h, over $500 wait 7 days**.
+  - Start the wait from 🧠 Before you buy.
+  - Buying is blocked until the wait is over. Skipping counts toward *Kept by not buying*.
+- **🗓️ 10-minute money meeting:** earned · kept · wasted · what's coming, pre-filled from what you already recorded. It tracks your **savings rate** (kept ÷ earned) against a target.
+- **Habits, small and few:**
+  - **Daily:** no unplanned spending (you tick it); logged my decisions (automatic).
+  - **Weekly:** paid the Vault on payday; held the money meeting (both automatic).
+  - **Monthly:** savings rate at target; no new consumer debt (both automatic).
+  - Streaks show 🔥 and count only from when you started recording.
+- **🏦 Vault levels:** every $1,000 kept is a level, toward a $25,000 goal, shown on the **Capital** page.
+
+Tests: `tests/unit/test_keep.py` (KEEP-01..06), `test_int35`.
+
 The **💰 Money** sidebar page tracks money you set aside, pay down and spend. LIFE OS **tracks** money; it never
 moves it, so record what you actually did. All amounts are exact decimals and live only in your local database.
 

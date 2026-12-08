@@ -543,3 +543,21 @@ def test_int34_quick_decision_from_today_and_decisions_page(seeded_db):
     at.sidebar.radio[0].set_value("Decisions").run()
     assert not at.exception, at.exception
     assert any("DoorDash" in m.value for m in at.markdown)
+
+
+def test_int35_keep_payday_meeting_and_habits(seeded_db):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    at.sidebar.radio[0].set_value("Money").run()
+    assert not at.exception, at.exception
+    at.text_input(key="pd_amt").set_value("800").run()
+    assert not at.exception, at.exception
+    at.selectbox(key="pd_of").set_value(None)
+    [b for b in at.button if b.label == "✅ Record payday"][0].click().run()
+    assert any("Payday recorded" in x.value for x in at.success), [e.value for e in at.error]
+    [b for b in at.button if b.label == "Save the meeting"][0].click().run()
+    assert any("Meeting done" in x.value for x in at.success), [e.value for e in at.error]
+    [b for b in at.button if b.label == "✅ Yes"][0].click().run()
+    assert not at.exception, at.exception
+    at.sidebar.radio[0].set_value("Capital").run()
+    assert not at.exception and any("Vault level" in m.value for m in at.markdown)
