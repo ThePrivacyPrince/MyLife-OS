@@ -284,7 +284,7 @@ def test_int21_deals_views_and_add_listing(seeded_db, view):
 
 
 
-@pytest.mark.parametrize("view", ["This semester", "Review", "Notes", "Catalog", "Library", "History", "Exams", "Hands-on",
+@pytest.mark.parametrize("view", ["This semester", "Review", "Notes", "From work", "Catalog", "Library", "History", "Exams", "Hands-on",
                                   "Report card"])
 def test_int22_university_views(seeded_db, view):
     at = AppTest.from_file(APP, default_timeout=30)
@@ -575,3 +575,35 @@ def test_int36_ventures_add_spot_and_measure(seeded_db):
     [b for b in at.button if b.label == "Add pain point"][0].click().run()
     assert any("Spotted" in x.value for x in at.success), [e.value for e in at.error]
     assert not at.exception, at.exception
+
+
+def test_int37_ventures_grc_card_tabs_render_and_save(seeded_db):
+    import datetime as dt
+    from lifeos.config import get_settings
+    from lifeos.db import make_engine, init_db, session_factory, unit_of_work
+    from lifeos.services import ventures as V
+    eng = make_engine(get_settings().database_url)
+    init_db(eng)
+    with unit_of_work(session_factory(eng)) as s:
+        rxo = V.add_venture(s, "RXO", kind="job", role="Logistics")
+        i = V.spot(s, rxo.id, "Dispatch tracker updated by hand", dt.date(2026, 12, 9), kind="grc")
+        V.add_need(s, i.id, "Power Query")
+        V.add_test(s, i.id, dt.date(2026, 12, 9), objective="Bad entry flagged", expected="Red cell")
+        V.add_solution(s, "Validation template", "template", dt.date(2026, 12, 9), ownership="owned")
+        iid = i.id
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    at.sidebar.radio[0].set_value("Ventures").run()
+    assert not at.exception, at.exception
+    at.text_area(key=f"im{iid}root_cause").set_value("No validation on entry")
+    at.selectbox(key=f"im{iid}likelihood").set_value(4)
+    at.button(key=f"im{iid}sv").click().run()
+    assert any("Saved" in x.value for x in at.success), [e.value for e in at.error]
+    assert not at.exception, at.exception
+    with unit_of_work(session_factory(eng)) as s:
+        i = V.get(s, iid)
+        assert i.root_cause == "No validation on entry" and i.likelihood == 4 and i.kind == "grc"
+    at.sidebar.radio[0].set_value("University").run()
+    at.session_state["uni_view"] = "From work"
+    at.run()
+    assert not at.exception and any("Power Query" in m.value for m in at.markdown)

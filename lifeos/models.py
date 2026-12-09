@@ -1013,6 +1013,7 @@ class Venture(Base):
     role: Mapped[str] = mapped_column(String(160), default="")          # your role there
     description: Mapped[str] = mapped_column(Text, default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    governed: Mapped[bool] = mapped_column(Boolean, default=False)  # employer/school: approval before deploying
 
 
 class Improvement(Base):
@@ -1043,3 +1044,65 @@ class Improvement(Base):
     status: Mapped[str] = mapped_column(String(10), default="spotted")
     created_on: Mapped[dt.date] = mapped_column(Date)
     updated_on: Mapped[dt.date] = mapped_column(Date)
+    # initiative type and pipeline flexibility
+    kind: Mapped[str] = mapped_column(String(12), default="quick")        # quick | engineering | grc
+    hold: Mapped[str | None] = mapped_column(String(10))                  # blocked | deferred | rejected
+    hold_reason: Mapped[str] = mapped_column(Text, default="")
+    # root cause
+    current_workflow: Mapped[str] = mapped_column(Text, default="")
+    root_cause: Mapped[str] = mapped_column(Text, default="")
+    contributing: Mapped[str] = mapped_column(Text, default="")
+    existing_controls: Mapped[str] = mapped_column(Text, default="")      # and why they aren't enough
+    # risk and control assessment
+    risk_category: Mapped[str] = mapped_column(String(30), default="")
+    likelihood: Mapped[int | None] = mapped_column(Integer)
+    risk_impact: Mapped[int | None] = mapped_column(Integer)
+    residual_likelihood: Mapped[int | None] = mapped_column(Integer)
+    residual_impact: Mapped[int | None] = mapped_column(Integer)
+    control_owner: Mapped[str] = mapped_column(String(120), default="")
+    requirements: Mapped[str] = mapped_column(Text, default="")           # policy / compliance / customer obligations
+    # testing (list of dicts) and technical documentation
+    tests: Mapped[list | None] = mapped_column(JSON, default=list)
+    technologies: Mapped[str] = mapped_column(String(300), default="")
+    architecture: Mapped[str] = mapped_column(Text, default="")
+    integrations: Mapped[str] = mapped_column(Text, default="")
+    data_flow: Mapped[str] = mapped_column(Text, default="")
+    decisions: Mapped[str] = mapped_column(Text, default="")
+    challenges: Mapped[str] = mapped_column(Text, default="")
+    repo: Mapped[str] = mapped_column(String(300), default="")
+    learning_needs: Mapped[list | None] = mapped_column(JSON, default=list)  # [{need, unit}]
+    # business value
+    impl_hours: Mapped[Decimal | None] = mapped_column(DecimalText)
+    impl_cost: Mapped[Decimal | None] = mapped_column(DecimalText)
+    maint_cost_annual: Mapped[Decimal | None] = mapped_column(DecimalText)
+    revenue_annual: Mapped[Decimal | None] = mapped_column(DecimalText)
+    costs_avoided_annual: Mapped[Decimal | None] = mapped_column(DecimalText)
+    errors_before: Mapped[str] = mapped_column(String(100), default="")
+    errors_after: Mapped[str] = mapped_column(String(100), default="")
+    value_basis: Mapped[str] = mapped_column(String(10), default="estimated")  # estimated | validated
+    # continuous monitoring
+    review_every: Mapped[int | None] = mapped_column(Integer)             # days
+    last_validated: Mapped[dt.date | None] = mapped_column(Date)
+    control_health: Mapped[str] = mapped_column(String(14), default="unknown")
+    maintenance: Mapped[str] = mapped_column(Text, default="")
+    # authorization and confidentiality
+    data_class: Mapped[str] = mapped_column(String(12), default="internal")    # public | internal | confidential
+    approval: Mapped[str] = mapped_column(String(12), default="not needed")    # not needed | pending | approved | denied
+    sharing: Mapped[str] = mapped_column(String(12), default="shareable")      # shareable | anonymize | private
+    solutions: Mapped[list | None] = mapped_column(JSON, default=list)         # reusable solutions used
+
+
+class Solution(Base):
+    """A reusable piece of your toolkit: a script, control design, SOP, workflow, method or template you own or
+    have permission to reuse."""
+
+    __tablename__ = "solutions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(14))
+    description: Mapped[str] = mapped_column(Text, default="")
+    location: Mapped[str] = mapped_column(String(300), default="")
+    ownership: Mapped[str] = mapped_column(String(12))          # owned | permission
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("improvements.id"))
+    tags: Mapped[str] = mapped_column(String(200), default="")
+    created_on: Mapped[dt.date] = mapped_column(Date)
