@@ -654,16 +654,50 @@ def import_text(s: Session, text: str, today: dt.date) -> dict:
         else:  # update what the file says about an existing venture (never deletes)
             update_venture(s, have[v["name"].lower()].id, role=v.get("role"), governed=v.get("governed"),
                            description=v.get("description"))
-        cur = {i.title.lower() for i in improvements(s, [have[v["name"].lower()].id])}
+        vid = have[v["name"].lower()].id
         for p in v.get("pain_points", []):
-            if p["title"].lower() in cur:
-                continue
-            i = spot(s, have[v["name"].lower()].id, p["title"], today, pain=p.get("pain", ""),
-                     frequency=p.get("frequency", "weekly"), kind=p.get("type", "quick"))
-            update(s, i.id, today, risk=p.get("risk"), current_workflow=p.get("current_workflow"),
-                   requirements=p.get("requirements"), data_class=p.get("data_class"), approval=p.get("approval"),
-                   sharing=p.get("sharing"))
+            existing = improvements(s, [vid])
+            code = str(p.get("code", "")).strip()
+            match = next((i for i in existing if (code and i.title.lower().startswith(code.lower()))
+                          or i.title.lower() == p["title"].lower()), None)
+            if match is None:
+                i = spot(s, vid, p["title"], today, pain=p.get("pain", ""), frequency=p.get("frequency", "weekly"),
+                         kind=p.get("type", "quick"))
+                ni += 1
+            else:  # refresh: the title, and only fields that are still blank - never overwrite what you wrote
+                i = match
+                if p["title"] != i.title:
+                    update(s, i.id, today, title=p["title"])
+                if p.get("type") and i.kind == "quick" and i.status == "spotted":
+                    update(s, i.id, today, kind=p["type"])
+            blanks = {f: p.get(f) for f in ("pain", "risk", "current_workflow", "contributing", "existing_controls",
+                                            "requirements", "fix", "control_owner", "risk_category")
+                      if p.get(f) and not getattr(i, f)}
+            if p.get("approach") and not i.approach:
+                blanks["approach"] = p["approach"]
+            if p.get("control_type") and not i.control_type:
+                blanks["control_type"] = p["control_type"]
+            for f in ("data_class", "approval", "sharing"):
+                if p.get(f):
+                    blanks[f] = p[f]
+            if p.get("frequency") and match is not None:
+                blanks["frequency"] = p["frequency"]
+            if blanks:
+                update(s, i.id, today, **blanks)
+            have_needs = {n["need"].lower() for n in (i.learning_needs or [])}
             for need in p.get("learning_needs", []):
-                add_need(s, i.id, need)
-            ni += 1
+                if need.lower() not in have_needs:
+                    add_need(s, i.id, need)
+                    have_needs.add(need.lower())
+            have_tests = {x["objective"].lower() for x in (i.tests or [])}
+            for tst in p.get("tests", []):
+                if tst["objective"].lower() not in have_tests:
+                    add_test(s, i.id, today, objective=tst["objective"], expected=tst["expected"],
+                             kind=tst.get("kind", "technical"))
+                    have_tests.add(tst["objective"].lower())
+    have_sol = {x.title.lower() for x in solutions(s)}
+    for sol in d.get("solutions", []):
+        if sol["title"].lower() not in have_sol:
+            add_solution(s, sol["title"], sol.get("kind", "script"), today, ownership=sol["ownership"],
+                         description=sol.get("description", ""), location=sol.get("location", ""), tags=sol.get("tags", ""))
     return {"ventures": nv, "pain_points": ni}

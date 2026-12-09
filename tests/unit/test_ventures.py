@@ -202,3 +202,37 @@ def test_ven08_existing_ventures_can_be_marked_governed_by_reimport(s):
     V.import_text(s, "ventures:\n  - {name: RXO, kind: job, governed: true, role: Logistics}\n", T)
     v = V.ventures(s)[0]
     assert v.governed and v.role == "Logistics"
+
+
+def test_ven09_reimport_matches_by_code_fills_blanks_never_overwrites(s):
+    V.import_text(s, """
+ventures:
+  - name: RXO
+    kind: job
+    pain_points:
+      - {code: RXO-001, title: "RXO-001 Dispatch tracker updated by hand", type: grc, risk: "Old risk text"}
+""", T)
+    i = V.improvements(s)[0]
+    V.update(s, i.id, T, root_cause="My own finding")
+    out = V.import_text(s, """
+ventures:
+  - name: RXO
+    pain_points:
+      - code: RXO-001
+        title: "RXO-001 Dispatch report redesign"
+        risk: "New risk text"
+        root_cause: "Should not overwrite"
+        existing_controls: "None known"
+        learning_needs: [Power Query, Power Query]
+        tests:
+          - {objective: "Every route dispatched today appears", expected: "Row count matches the source", kind: technical}
+solutions:
+  - {title: Tiered escalation engine, kind: script, ownership: owned, location: governance-automation-suite}
+""", T)
+    assert out["pain_points"] == 0 and len(V.improvements(s)) == 1
+    assert i.title == "RXO-001 Dispatch report redesign" and i.risk == "Old risk text"
+    assert i.root_cause == "My own finding" and i.existing_controls == "None known"
+    assert [n["need"] for n in i.learning_needs] == ["Power Query"] and len(i.tests) == 1
+    assert [x.title for x in V.solutions(s)] == ["Tiered escalation engine"]
+    V.import_text(s, "solutions:\n  - {title: Tiered escalation engine, kind: script, ownership: owned}\n", T)
+    assert len(V.solutions(s)) == 1

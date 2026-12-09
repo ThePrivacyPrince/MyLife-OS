@@ -64,6 +64,8 @@ Pain-point capture stays one line. Each card shows only the sections its type ne
   - reviews due
   - value by venture
 
+**Re-importing your file** matches a pain point by its `code` (e.g. `RXO-001`) or its title. It updates the title, fills only fields that are still blank (never overwriting what you wrote), and adds new learning needs, planned tests and library solutions without duplicating them.
+
 Existing records are preserved: earlier pain points become quick fixes, and every new field is optional until the type and stage call for it.
 
-Your ventures and pain points live in your local database. Tests: `tests/unit/test_ventures.py` (VEN-01..08), `test_int36`, `test_int37`.
+Your ventures and pain points live in your local database. Tests: `tests/unit/test_ventures.py` (VEN-01..09), `test_int36`, `test_int37`.
