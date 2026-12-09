@@ -40,6 +40,7 @@ from lifeos.services import mission as MS
 from lifeos.services import principles as PR
 from lifeos.services import decisions as DL
 from lifeos.services import keep as K
+from lifeos.services import ventures as VN
 from lifeos.models import MoneyMeeting as MoneyMeetingModel
 from lifeos.engines import jobprep as JP
 from lifeos.engines import learning as LRN
@@ -103,7 +104,7 @@ def val(key: str, default=None):
 st.sidebar.title("◎ LIFE OS")
 # Today is home; everything else A-Z
 PAGES = ["Today"] + sorted(["Add", "All tasks", "Capital", "Deals", "Decisions", "Family", "Jobs", "Money", "Plan", "Planner",
-                            "Mission", "Principles", "Recurring", "Review", "Studio", "Timeline", "University"], key=str.lower)
+                            "Mission", "Principles", "Recurring", "Review", "Studio", "Timeline", "University", "Ventures"], key=str.lower)
 page = st.sidebar.radio("View", PAGES, label_visibility="collapsed", key="nav")
 day: dt.date = st.sidebar.date_input("Planning date", value=get_settings().today())
 pillar_filter = st.sidebar.multiselect("Pillars", list(ICON), format_func=lambda c: f"{ICON[c]} {c}")
@@ -3807,6 +3808,174 @@ def keep_panel() -> None:
         keep_settings()
 
 
+# ------------------------------------------------------------------ ventures (process improvement)
+def improvement_card(i) -> None:
+    v = VN.get_venture(s, i.venture_id)
+    k = f"im{i.id}"
+    pr = VN.priority(i)
+    badge = " :green-badge[⚡ quick win]" if VN.is_quick_win(i) and VN.STAGES.index(i.status) < 4 else ""
+    cost = " · ".join(x for x in (f"{i.minutes_lost} min/wk" if i.minutes_lost else "",
+                                  f"{M.fmt(i.cost_monthly)}/mo" if i.cost_monthly else "") if x)
+    head = (f"{VN.STAGE_ICON[i.status]} **{i.title}**{badge} :gray[· {VN.label(s, v)} · {i.status}"
+            + (f" · {cost}" if cost else "") + (f" · priority {pr:.1f}" if pr else "") + "]")
+    with st.expander(head):
+        c = st.columns(2)
+        with c[0]:
+            st.markdown("**🔍 What happens today**")
+            st.text_area("Pain", value=i.pain, key=f"{k}pain", height=70, label_visibility="collapsed")
+            cc = st.columns(3)
+            cc[0].selectbox("How often", VN.FREQUENCY, index=VN.FREQUENCY.index(i.frequency), key=f"{k}freq")
+            cc[1].number_input("Minutes lost / week", 0, 10000, i.minutes_lost or 0, step=5, key=f"{k}ml")
+            cc[2].text_input("$ cost / month", value=str(i.cost_monthly or ""), key=f"{k}cm")
+            st.text_input("⚠️ Risk if it continues", value=i.risk, key=f"{k}risk",
+                          placeholder="e.g. missed payments, safety gap, no audit trail")
+            cc = st.columns(2)
+            opts = [None, 1, 2, 3, 4, 5]
+            cc[0].selectbox("Impact (1-5)", opts, index=opts.index(i.impact), key=f"{k}imp",
+                            format_func=lambda x: "-" if x is None else str(x))
+            cc[1].selectbox("Effort (1-5)", opts, index=opts.index(i.effort), key=f"{k}eff",
+                            format_func=lambda x: "-" if x is None else str(x))
+        with c[1]:
+            st.markdown("**🛠️ The fix**")
+            aopts = [""] + list(VN.APPROACHES)
+            cc = st.columns(2)
+            cc[0].selectbox("Approach", aopts, index=aopts.index(i.approach or ""), key=f"{k}ap",
+                            format_func=lambda x: "-" if not x else VN.APPROACHES[x])
+            copts = [""] + list(VN.CONTROL_TYPES)
+            cc[1].selectbox("Control type", copts, index=copts.index(i.control_type or ""), key=f"{k}ct",
+                            format_func=lambda x: "-" if not x else x)
+            st.text_area("The design", value=i.fix, key=f"{k}fix", height=70)
+            st.text_input("Tools", value=i.tools, key=f"{k}tools", placeholder="Python, Google Sheets, Zapier, a checklist…")
+            st.text_input("📎 Evidence (where the proof is)", value=i.evidence, key=f"{k}ev")
+            cc = st.columns(3)
+            cc[0].text_input("Before", value=i.before_metric, key=f"{k}bm", placeholder="90 min/wk by hand")
+            cc[1].text_input("After", value=i.after_metric, key=f"{k}am", placeholder="10 min/wk")
+            cc[2].number_input("Min saved / week", 0, 10000, i.minutes_saved or 0, step=5, key=f"{k}ms")
+        units = list(UNI.content()["units"].keys())
+        st.multiselect("🎓 What I learned or applied (University units)", units, default=[u for u in i.units if u in units],
+                       key=f"{k}un", format_func=lambda u: f"{u} · {UNI.unit(u)['title'][:50]}")
+        def save(s, i_id=i.id):
+            VN.update(s, i_id, day, pain=val(f"{k}pain"), frequency=val(f"{k}freq"), minutes_lost=val(f"{k}ml"),
+                      cost_monthly=val(f"{k}cm"), risk=val(f"{k}risk"), impact=val(f"{k}imp"), effort=val(f"{k}eff"),
+                      approach=val(f"{k}ap"), control_type=val(f"{k}ct"), fix=val(f"{k}fix"), tools=val(f"{k}tools"),
+                      evidence=val(f"{k}ev"), before_metric=val(f"{k}bm"), after_metric=val(f"{k}am"),
+                      minutes_saved=val(f"{k}ms"), units=val(f"{k}un", []))
+        b = st.columns([1, 2, 3])
+        b[0].button("Save", key=f"{k}sv", on_click=act, args=(save, "Saved"))
+        idx = VN.STAGES.index(i.status)
+        if idx < len(VN.STAGES) - 2:
+            nxt = VN.STAGES[idx + 1]
+            miss = VN.missing_for(i, nxt)
+            b[1].button(f"{VN.STAGE_ICON[nxt]} Move to {nxt}", key=f"{k}nx", type="primary", disabled=bool(miss),
+                        on_click=act, args=(lambda s, i_id=i.id, n=nxt: VN.advance(s, i_id, n, day), f"Moved to {nxt}"))
+            if miss:
+                b[2].caption("To move on, add: " + "; ".join(miss))
+        elif i.status == "proven":
+            b[1].button("🧾 Document → Story bank", key=f"{k}doc", type="primary", on_click=act, args=(
+                lambda s, i_id=i.id: VN.send_to_story_bank(s, i_id, day), "In your Story bank - ready for interviews"))
+        if idx >= VN.STAGES.index("proven"):
+            st.markdown("---\n**Portfolio write-up**")
+            st.markdown(VN.write_up(s, i))
+
+
+def page_ventures() -> None:
+    st.title("🏗️ Ventures")
+    page_principle("career")
+    st.caption("Improve every place you work and run, the GRC-engineer way: spot the pain, measure it, design the fix "
+               "(automate, improve, add a control, or eliminate), build it with evidence, prove before → after - then "
+               "document it as portfolio proof. 'I wasn't in a GRC role, but here's how I ran governance, risk and "
+               "controls on everything I touched.'")
+    vs = VN.ventures(s)
+    if not vs:
+        st.info("Add your ventures first (🏢 Ventures tab) - e.g. RXO · Legends Never Die training › Don Bosco Track & "
+                "Field · Jet Life Jet Skis.")
+    opts = ["all"] + [v.id for v in vs]
+    SS.setdefault("vn_pick", "all")
+    pick = st.segmented_control("Venture", opts, key="vn_pick", label_visibility="collapsed",
+                                format_func=lambda x: "All" if x == "all" else
+                                ("› " if VN.get_venture(s, x).parent_id else "") + VN.get_venture(s, x).name) or "all"
+    ids = None if pick == "all" else VN.family(s, pick)
+    rows = VN.improvements(s, ids)
+    stt = VN.stats(rows)
+    m = st.columns(4)
+    m[0].metric("Open pain points", sum(stt.by_stage[x] for x in VN.STAGES[:4]),
+                help=f"Costing about {stt.minutes_lost_open} min/week and {M.fmt(stt.cost_open)}/month (where measured)")
+    m[1].metric("⚡ Quick wins", stt.quick_wins, help="Impact 4-5, effort 1-2, not yet proven.")
+    m[2].metric("Time won back", f"{stt.minutes_saved} min/wk", help="From proven improvements.")
+    m[3].metric("🧾 Portfolio-ready", stt.portfolio)
+    cols = st.columns(len(VN.STAGES))
+    for col, sg in zip(cols, VN.STAGES):
+        col.markdown(f"<div style='text-align:center;border-radius:10px;padding:8px 4px;background:#f0eee8'>"
+                     f"<div style='font-size:20px'>{VN.STAGE_ICON[sg]}</div><div style='font-size:22px;font-weight:700'>"
+                     f"{stt.by_stage[sg]}</div><div style='font-size:12px;color:#5b615d'>{sg}</div></div>",
+                     unsafe_allow_html=True)
+    tabs = st.tabs(["🔍 Pipeline", "⚡ Quick wins", "🧾 Portfolio", "🏢 Ventures", "📥 Import"])
+    with tabs[0]:
+        if vs:
+            with st.expander("➕ Spot a pain point", expanded=not rows):
+                c = st.columns([2, 3, 1])
+                c[0].selectbox("Venture", [v.id for v in vs], key="vn_v",
+                               index=[v.id for v in vs].index(pick) if pick != "all" else 0,
+                               format_func=lambda x: VN.label(s, VN.get_venture(s, x)))
+                c[1].text_input("Pain point", key="vn_t", placeholder="e.g. Waivers on paper, checked by hand")
+                c[2].selectbox("How often", VN.FREQUENCY, index=1, key="vn_f")
+                st.text_input("What happens today", key="vn_p")
+                st.button("Add pain point", type="primary", key="vn_add", on_click=act, args=(lambda s: VN.spot(
+                    s, val("vn_v"), val("vn_t", ""), day, pain=val("vn_p", ""), frequency=val("vn_f")), "Spotted"))
+            with st.expander("🧭 Questions that find pain points"):
+                for q in VN.DISCOVERY:
+                    st.markdown(f"- {q}")
+        for sg in VN.STAGES:
+            grp = [i for i in rows if i.status == sg]
+            if grp:
+                st.markdown(f"**{VN.STAGE_ICON[sg]} {sg.capitalize()}** ({len(grp)})")
+                for i in grp:
+                    improvement_card(i)
+    with tabs[1]:
+        wins = [i for i in rows if VN.STAGES.index(i.status) < 4 and VN.priority(i)]
+        if not wins:
+            st.caption("Rate impact and effort on your pain points to rank them.")
+        for i in sorted(wins, key=lambda i: -(VN.priority(i) or 0))[:15]:
+            st.markdown(f"{'⚡' if VN.is_quick_win(i) else '•'} **{i.title}** :gray[· impact {i.impact} / effort {i.effort}"
+                        f" · {VN.label(s, VN.get_venture(s, i.venture_id))} · {i.status}]")
+    with tabs[2]:
+        done = [i for i in rows if VN.STAGES.index(i.status) >= VN.STAGES.index("proven")]
+        if not done:
+            st.caption("Proven improvements show up here as GRC write-ups - your answer to 'tell me about a time you "
+                       "improved a process / found a risk / built a control'.")
+        for i in done:
+            with st.container(border=True):
+                st.markdown(f"#### {i.title}")
+                st.markdown(VN.write_up(s, i))
+                if i.units:
+                    st.caption("🎓 Applied: " + ", ".join(i.units))
+                if i.status == "proven":
+                    st.button("🧾 Send to Story bank", key=f"pf{i.id}", on_click=act, args=(
+                        lambda s, i_id=i.id: VN.send_to_story_bank(s, i_id, day), "In your Story bank"))
+                else:
+                    st.caption("✅ In your Story bank (Jobs → Story bank) - link it to any role you're prepping for.")
+    with tabs[3]:
+        for v in vs:
+            st.markdown(f"{'    › ' if v.parent_id else ''}{VN.KINDS[v.kind].split()[0]} **{v.name}**"
+                        + (f" :gray[· {v.role}]" if v.role else "") + (f"  \n:gray[{v.description}]" if v.description else ""))
+        with st.expander("➕ Add a venture", expanded=not vs):
+            c = st.columns([2, 1, 2])
+            c[0].text_input("Name", key="nv_n", placeholder="e.g. Don Bosco Track & Field")
+            c[1].selectbox("Kind", list(VN.KINDS), key="nv_k", format_func=lambda x: VN.KINDS[x])
+            c[2].text_input("My role", key="nv_r", placeholder="e.g. Coach")
+            parents = [v.id for v in vs if v.parent_id is None]
+            st.selectbox("Under (optional)", [None] + parents, key="nv_p",
+                         format_func=lambda x: "- top level" if x is None else VN.get_venture(s, x).name)
+            st.button("Add venture", key="nv_b", on_click=act, args=(lambda s: VN.add_venture(
+                s, val("nv_n", ""), kind=val("nv_k"), role=val("nv_r", ""), parent_id=val("nv_p")), "Venture added"))
+    with tabs[4]:
+        up = st.file_uploader("Ventures file (.yaml)", type=["yaml", "yml", "txt"], key="vn_up")
+        if up is not None:
+            text = up.getvalue().decode("utf-8", errors="replace")
+            st.button(f"Import {up.name}", key="vn_imp", on_click=act, args=(
+                lambda s, t_=text: VN.import_text(s, t_, day), "Imported"))
+
+
 def page_planner() -> None:
     a, v = _pl_anchor(), _pl_view()
     top = st.columns([2.6, 0.55, 0.9, 0.55, 3.4])
@@ -4648,6 +4817,6 @@ def page_review() -> None:
         lambda s: save_review(s, day, val("rv_note", "")), "Review saved"))
 
 
-{"Today": page_today, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Principles": page_principles, "Money": page_money, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
+{"Today": page_today, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Ventures": page_ventures, "Principles": page_principles, "Money": page_money, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
  "Review": page_review}[page]()
 s.close()

@@ -42,6 +42,9 @@ Business · Relationships · Environment · Finances · Education.
 - **Family (private):** custody & co-parenting case management: parenting calendar (scheduled vs actual,
   proposals), append-only chronology and comms log, evidence index, issue register, attorney questions, parenting-plan
   positions, and a Tier 1 action plan pinned to the top of Today ([details](docs/family.md)).
+- **Ventures:** process improvement across your jobs and businesses, GRC-engineer style: pain points from
+  spotted to documented with the evidence trail enforced, quick wins, and portfolio write-ups sent to the Story bank
+  ([details](docs/ventures.md)).
 - **Decisions:** a one-line decision log on Today (toward / away / neutral, money, minutes, the $200K move),
   honest re-grades, major-decision reviews, alignment and patterns ([details](docs/decisions.md)).
 - **Principles:** what you stand on, by domain; core principles are sealed (retire with a reason, never

@@ -999,3 +999,47 @@ class HabitCheck(Base):
     day: Mapped[dt.date] = mapped_column(Date)
     key: Mapped[str] = mapped_column(String(24))
     kept: Mapped[bool] = mapped_column(Boolean)
+
+
+# ---------------------------------------------------------------- ventures (process improvement, GRC-engineer style)
+class Venture(Base):
+    """Something you work in or run: a job, a business, a team. Can sit under another (e.g. a program under a brand)."""
+
+    __tablename__ = "ventures"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("ventures.id"))
+    kind: Mapped[str] = mapped_column(String(10), default="business")  # job | business | coaching
+    role: Mapped[str] = mapped_column(String(160), default="")          # your role there
+    description: Mapped[str] = mapped_column(Text, default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Improvement(Base):
+    """A pain point taken from spotted to documented: measure it, fix it (automate / improve / control / eliminate),
+    prove it, then write it up for your portfolio."""
+
+    __tablename__ = "improvements"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    venture_id: Mapped[int] = mapped_column(ForeignKey("ventures.id"))
+    title: Mapped[str] = mapped_column(String(200))
+    pain: Mapped[str] = mapped_column(Text, default="")            # what happens today
+    frequency: Mapped[str] = mapped_column(String(10), default="weekly")
+    minutes_lost: Mapped[int | None] = mapped_column(Integer)      # per week
+    cost_monthly: Mapped[Decimal | None] = mapped_column(DecimalText)
+    risk: Mapped[str] = mapped_column(Text, default="")            # what could go wrong if it continues
+    impact: Mapped[int | None] = mapped_column(Integer)            # 1-5
+    effort: Mapped[int | None] = mapped_column(Integer)            # 1-5
+    approach: Mapped[str] = mapped_column(String(10), default="")  # automate | improve | control | eliminate
+    control_type: Mapped[str] = mapped_column(String(12), default="")  # preventive | detective | corrective
+    fix: Mapped[str] = mapped_column(Text, default="")             # the design
+    tools: Mapped[str] = mapped_column(String(200), default="")
+    evidence: Mapped[str] = mapped_column(Text, default="")        # where the proof is
+    before_metric: Mapped[str] = mapped_column(String(200), default="")
+    after_metric: Mapped[str] = mapped_column(String(200), default="")
+    minutes_saved: Mapped[int | None] = mapped_column(Integer)     # per week, once proven
+    units: Mapped[list] = mapped_column(JSON, default=list)        # University unit keys learned/applied
+    story_id: Mapped[int | None] = mapped_column(ForeignKey("job_stories.id"))
+    status: Mapped[str] = mapped_column(String(10), default="spotted")
+    created_on: Mapped[dt.date] = mapped_column(Date)
+    updated_on: Mapped[dt.date] = mapped_column(Date)

@@ -5,7 +5,7 @@ from streamlit.testing.v1 import AppTest
 from lifeos.config import REPO_ROOT
 
 APP = str(REPO_ROOT / "lifeos" / "dashboard" / "app.py")
-PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Principles", "Decisions", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
+PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Principles", "Decisions", "Ventures", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
 
 
 @pytest.fixture
@@ -561,3 +561,17 @@ def test_int35_keep_payday_meeting_and_habits(seeded_db):
     assert not at.exception, at.exception
     at.sidebar.radio[0].set_value("Capital").run()
     assert not at.exception and any("Vault level" in m.value for m in at.markdown)
+
+
+def test_int36_ventures_add_spot_and_measure(seeded_db):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    at.sidebar.radio[0].set_value("Ventures").run()
+    assert not at.exception, at.exception
+    at.text_input(key="nv_n").set_value("Jet Life Jet Skis")
+    [b for b in at.button if b.label == "Add venture"][0].click().run()
+    assert any("Venture added" in x.value for x in at.success), [e.value for e in at.error]
+    at.text_input(key="vn_t").set_value("Waivers on paper")
+    [b for b in at.button if b.label == "Add pain point"][0].click().run()
+    assert any("Spotted" in x.value for x in at.success), [e.value for e in at.error]
+    assert not at.exception, at.exception
