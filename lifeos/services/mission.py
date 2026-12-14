@@ -255,3 +255,20 @@ def report(s: Session, today: dt.date) -> Report | None:
     return Report(c, p, eng, rows, E.streak(ws, leads, today, c["start"]), this_week,
                   E.allocation(checked, leads), (kept, len(checked)), noise, len(checked),
                   [m for m in milestones(s)])
+
+
+def mission_rhythm(s: Session, today: dt.date):
+    """Never miss twice on relentless weeks: a week without a check-in counts as missed; this week stays open."""
+    from lifeos.engines.rhythm import never_twice
+    c = config(s)
+    if not c:
+        return never_twice([])
+    ws_all = weeks(s)
+    first, cur = E.week_start(c["start"]), E.week_start(today)
+    out, w = [], max(first, cur - dt.timedelta(days=7 * 11))
+    while w <= cur:
+        data = ws_all.get(w)
+        hit = E.lead_week_hit(data, c.get("leads", []), w) if data is not None else None
+        out.append(True if hit else (None if w == cur else False))
+        w += dt.timedelta(days=7)
+    return never_twice(out)

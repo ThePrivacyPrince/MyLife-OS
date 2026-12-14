@@ -41,6 +41,7 @@ from lifeos.services import principles as PR
 from lifeos.services import decisions as DL
 from lifeos.services import keep as K
 from lifeos.services import ventures as VN
+from lifeos.services import focus as FO
 from lifeos.models import MoneyMeeting as MoneyMeetingModel
 from lifeos.engines import jobprep as JP
 from lifeos.engines import learning as LRN
@@ -1973,6 +1974,8 @@ def planner_weekly_review() -> None:
                 lessons=val(f"wr_l{start}", ""), energy=val(f"wr_e{start}"),
                 focus=[val(f"wr_f{i}{start}", "") for i in range(3)]), "Weekly review saved 🔥"))
 
+    st.divider()
+    parking_review()
     hist = W.history(s)
     if hist:
         st.markdown("**📈 Past weeks**")
@@ -3306,8 +3309,9 @@ def page_mission() -> None:
     m[2].metric("Projected year", "-" if p.status == "not started" else M.fmt(p.projected),
                 help="What you've earned + the rest of the plan, scaled to how you're tracking so far. Not a promise - "
                      "a mirror. Shows once the year's plan has started.")
-    m[3].metric("Relentless streak", f"{r.streak} wk", help="Weeks in a row hitting 80%+ of your lead-action targets. "
-                "A missed check-in breaks it.")
+    _rh = MS.mission_rhythm(s, day)
+    m[3].metric("Relentless weeks", _rh.score, help=f"{_rh.label}. Weeks hitting 80%+ of your lead-action targets "
+                "(last 12). Never miss twice: one missed week is a warning, not a reset. A missed check-in counts as missed.")
     stretch = lv["stretch"]
     st.progress(min(1.0, float(p.actual / stretch)) if stretch else 0.0,
                 text=f"{M.fmt(p.actual)} of the {M.fmt(stretch)} stretch · floor {M.fmt(lv['floor'])} · "
@@ -3581,7 +3585,9 @@ def page_decisions() -> None:
     m[0].metric("Today's alignment", pct(st_d.alignment), help=f"{st_d.toward} toward · {st_d.away} away · "
                 f"{st_d.neutral} neutral")
     m[1].metric("This week", pct(st_w.alignment), help=f"{st_w.toward} toward · {st_w.away} away")
-    m[2].metric("Toward streak", f"{DL.toward_streak(s, day)} day(s)", help="Days in a row where toward beat away.")
+    _drh = DL.rhythm(s, day)
+    m[2].metric("Toward days", _drh.score, help=f"{_drh.label}. Days where toward beat away, last 2 weeks; recovery "
+                "days and days with nothing logged are skipped.")
     m[3].metric("Money from decisions (week)", f"+{M.fmt(st_w.money_in)} / −{M.fmt(st_w.money_out)}")
     due = DL.due_reviews(s, day)
     if due:
@@ -3674,8 +3680,8 @@ def habits_strip() -> None:
                 if per != period:
                     continue
                 stt = K.habit_status(s, key, day)
-                n = K.streak(s, key, day)
-                st.markdown(f"{HB_ICON[stt]} {name}" + (f" :orange[🔥 {n}]" if n else "") + f"  \n:gray[{how}]")
+                rh = K.habit_rhythm(s, key, day)
+                st.markdown(f"{HB_ICON[stt]} {name}  \n:gray[{how} · {rh.score} · {rh.label}]")
                 if key == "nospend" and stt is None:
                     c = st.columns(2)
                     c[0].button("✅ Yes", key="hb_ns_y", on_click=act, args=(lambda s: K.tick(s, "nospend", day, True), "Kept 💪"))
@@ -3732,18 +3738,26 @@ def money_meeting() -> None:
     c[2].text_input("3. How much did I waste?", value=str(ex.wasted if ex else pre["wasted"]), key="mm_w",
                     help="Pre-filled from 'away' decisions with money out.")
     st.text_input("…on what?", value=ex.wasted_on if ex else "", key="mm_wo")
+    c = st.columns(2)
+    _cash = ex.cash_available if ex and ex.cash_available is not None else pre["cash"]
+    c[0].text_input("Cash available right now", value="" if _cash is None else str(_cash), key="mm_c",
+                    help="Pre-filled from your last cash check (Money → Settings), if you've done one.")
+    c[1].text_input("Debt & taxes paid this week", value=str(ex.debt_paid if ex and ex.debt_paid is not None else pre["debt_paid"]),
+                    key="mm_d", help="Pre-filled from payments recorded in Money I owe.")
     up = "\n".join(pre["upcoming"])
     st.text_area("4. What obligations are coming up (next 14 days)?", value=ex.upcoming if ex else up, key="mm_u", height=90)
     st.button("Save the meeting", type="primary", key="mm_go", on_click=act, args=(lambda s: K.hold_meeting(
         s, day, earned=val("mm_e", "0"), kept=val("mm_k", "0"), wasted=val("mm_w", "0"),
-        wasted_on=val("mm_wo", ""), upcoming=val("mm_u", "")), "Meeting done - see you next week"))
+        wasted_on=val("mm_wo", ""), upcoming=val("mm_u", ""), cash_available=val("mm_c"), debt_paid=val("mm_d")),
+        "Meeting done - see you next week"))
     rows = K.meetings(s)[-8:]
     if rows:
         rate = K.savings_rate(rows)
         st.markdown(f"**Savings rate, last {len(rows)} week(s): {round(rate * 100) if rate is not None else '-'}%** "
                     f":gray[· target {K.settings(s)['rate_target']}% · keeping, not just earning]")
         st.dataframe([{"Week of": f"{r.week_start:%b %d}", "Earned": M.fmt(r.earned), "Kept": M.fmt(r.kept),
-                       "Rate": f"{round(r.kept / r.earned * 100)}%" if r.earned else "-", "Wasted": M.fmt(r.wasted)}
+                       "Rate": f"{round(r.kept / r.earned * 100)}%" if r.earned else "-", "Wasted": M.fmt(r.wasted),
+                       "Debt & taxes paid": M.fmt(r.debt_paid), "Cash": M.fmt(r.cash_available)}
                       for r in reversed(rows)], hide_index=True, use_container_width=True)
 
 
@@ -4205,6 +4219,99 @@ def page_ventures() -> None:
                 lambda s, t_=text: VN.import_text(s, t_, day), "Imported"))
 
 
+# ------------------------------------------------------------------ focus (one task, recovery, parking lot)
+def _focus_form(prefix: str, target: dt.date) -> None:
+    opts = [None] + [t.id for t in s.scalars(select(Task).where(Task.status.in_(["pending", "in_progress"]))
+                                              .order_by(Task.priority, Task.due_date))][:60]
+    st.text_input("The one task", key=f"{prefix}t", placeholder="e.g. Draft the AI risk assessment, part 1")
+    st.text_input("Start step - the first 2 minutes", key=f"{prefix}s", placeholder="Open a blank doc, write 5 headings")
+    c = st.columns(2)
+    c[0].text_input("Done when", key=f"{prefix}d", placeholder="System + top 5 risks drafted")
+    c[1].text_input("Bad-day version (still counts)", key=f"{prefix}b", placeholder="20 min: list the 5 risks as bullets")
+    st.selectbox("Linked task (optional - it completes when you mark this done)", opts, key=f"{prefix}k",
+                 format_func=lambda i: "-" if i is None else next(f"P{t.priority} {t.title}" for t in
+                                                                   [s.get(Task, i)]))
+    st.button(f"Set the one task for {target:%a %b} {target.day}", type="primary", key=f"{prefix}go", on_click=act,
+              args=(lambda s: FO.set_focus(s, target, val(f"{prefix}t", ""), start_step=val(f"{prefix}s", ""),
+                                           done_when=val(f"{prefix}d", ""), bad_day=val(f"{prefix}b", ""),
+                                           task_id=val(f"{prefix}k")), "Set. Tomorrow you only have to start."))
+
+
+def focus_card() -> None:
+    rhythm = FO.focus_rhythm(s, day)
+    if FO.is_recovery(s, day):
+        st.markdown('<div style="border-radius:14px;padding:16px 20px;margin:4px 0 8px;background:#5b3d7a14;'
+                    'border-left:6px solid #5b3d7a"><div style="font-size:11px;letter-spacing:.12em;text-transform:'
+                    'uppercase;color:#5b3d7a;font-weight:700">Recovery day</div><div style="font-size:20px;margin-top:6px">'
+                    '😴 Rest is the plan today. Nothing counts as missed.</div></div>', unsafe_allow_html=True)
+        st.button("Undo recovery day", key="fo_unrest", on_click=act, args=(lambda s: FO.set_recovery(s, day, False), "Back on"))
+        return
+    f = FO.get_focus(s, day)
+    if f is None:
+        with st.expander("🎯 Set today's ONE task", expanded=True):
+            _focus_form("fo_new", day)
+        st.button("😴 Make today a recovery day", key="fo_rest0", on_click=act, args=(
+            lambda s: FO.set_recovery(s, day, True), "Recovery day - sleep is part of the plan"))
+        return
+    done = f.outcome is not None
+    color = "#2f5d50"
+    status = {"done": "✅ DONE", "bad_day": "🟡 BAD-DAY VERSION - STILL A WIN"}.get(f.outcome or "", "TODAY'S ONE TASK")
+    rows = "".join(f'<div style="margin-top:8px;font-size:14px"><b>{lab}</b> {_esc(v)}</div>'
+                   for lab, v in (("▶ Start:", f.start_step), ("🏁 Done when:", f.done_when),
+                                  ("🌧️ Bad day:", f.bad_day)) if v and not done)
+    st.markdown(f'<div style="border-radius:14px;padding:18px 22px;margin:4px 0 8px;background:{color}14;'
+                f'border-left:6px solid {color}"><div style="font-size:11px;letter-spacing:.12em;text-transform:uppercase;'
+                f'color:{color};font-weight:700">{status} · {rhythm.label}</div><div style="font-size:24px;font-weight:700;'
+                f'margin-top:6px;{"text-decoration:line-through;opacity:.7" if done else ""}">{_esc(f.title)}</div>{rows}</div>',
+                unsafe_allow_html=True)
+    if not done:
+        c = st.columns([1, 1.6, 1.2, 3])
+        c[0].button("✅ Done", type="primary", key="fo_done", on_click=act, args=(
+            lambda s: FO.finish(s, day, "done", day), "Done. That's who you are."))
+        if f.bad_day:
+            c[1].button("🟡 Did the bad-day version", key="fo_bad", on_click=act, args=(
+                lambda s: FO.finish(s, day, "bad_day", day), "Counts as a win. Tomorrow, the full version."))
+        c[2].button("😴 Recovery day", key="fo_rest", on_click=act, args=(
+            lambda s: FO.set_recovery(s, day, True), "Recovery day - sleep is part of the plan"))
+        c[3].caption("Can't start? Set a 10-minute timer and do only the start step. You're allowed to stop after.")
+    st.caption(f"One task, {rhythm.score} days kept in the last 2 weeks · never miss twice - a missed day is a "
+               "warning, not a reset. There is no day one.")
+
+
+def plan_ahead() -> None:
+    with st.expander("📅 Plan a day's one task ahead"):
+        target = st.date_input("For", value=day + dt.timedelta(days=1), key="fo_day")
+        cur = FO.get_focus(s, target)
+        if cur:
+            st.caption(f"Already set: **{cur.title}** - setting it again replaces it (until it's finished).")
+        _focus_form("fo_pl", target)
+
+
+def parking_capture() -> None:
+    n = len(FO.parked(s))
+    with st.form("park", clear_on_submit=True, border=False):
+        c = st.columns([6, 1])
+        c[0].text_input("Idea", key="pk_t", label_visibility="collapsed",
+                        placeholder=f"💡 New idea? Park it - decided at the Sunday review, never today ({n} parked)")
+        c[1].form_submit_button("Park", on_click=act, args=(lambda s: FO.park(s, val("pk_t", ""), day),
+                                                            "Parked for Sunday. Back to today's one task."))
+
+
+def parking_review() -> None:
+    ideas = FO.parked(s)
+    st.markdown(f"**💡 Parking lot** ({len(ideas)}) - keep (becomes a task next week), drop, or leave parked")
+    if not ideas:
+        st.caption("Nothing parked.")
+    for i in ideas:
+        c = st.columns([5, 1, 1, 1])
+        c[0].markdown(f"{i.text} :gray[· parked {i.day:%b %d}]")
+        c[1].selectbox("Pillar", list(ICON), key=f"pkp{i.id}", label_visibility="collapsed",
+                       format_func=lambda p: f"{ICON[p]} {p}")
+        c[2].button("Keep", key=f"pkk{i.id}", on_click=act, args=(lambda s, x=i.id: FO.decide(
+            s, x, "keep", day, pillar=val(f"pkp{x}", "BUS")), "Kept - it's a task for next week"))
+        c[3].button("Drop", key=f"pkd{i.id}", on_click=act, args=(lambda s, x=i.id: FO.decide(s, x, "drop", day), "Dropped"))
+
+
 def page_planner() -> None:
     a, v = _pl_anchor(), _pl_view()
     top = st.columns([2.6, 0.55, 0.9, 0.55, 3.4])
@@ -4234,6 +4341,8 @@ def page_today() -> None:
     review = review_day(s, day)
     st.title(f"{day:%A, %B %d}")
     principle_of_the_day()
+    focus_card()
+    parking_capture()
     quick_decision("today")
     if day.weekday() == K.settings(s)["payday"]:
         st.info("💵 **Payday.** Cover the necessities, move the Vault share, then leave it alone - Money → 🔑 Keep. "
@@ -4248,6 +4357,7 @@ def page_today() -> None:
     c[2].metric("Overdue", len(plan.overdue))
     c[3].metric("Capacity (P1+P2)", f"{plan.committed_minutes}/{plan.capacity_minutes} min",
                 delta="over" if plan.overcommitted else None, delta_color="inverse")
+    plan_ahead()
     tier1 = [(e, t_) for e, t_ in F.actions(s) if t_ is not None and t_.status in OPEN_STATES
              and (e.extra or {}).get("tier", 1) == 1 and e.day and e.day <= day + dt.timedelta(days=1)]
     if tier1:

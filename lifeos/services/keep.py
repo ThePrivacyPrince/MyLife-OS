@@ -246,10 +246,15 @@ def meeting_prefill(s: Session, today: dt.date) -> dict:
     upcoming += [f"{lab} - {d0:%b %d}" for d0, lab in rep.milestones if d0 <= today + dt.timedelta(days=14)][:5]
     wasted = sum((d.money_out or M.ZERO for d in s.scalars(select(Decision).where(
         Decision.day >= lo, Decision.day <= hi, Decision.direction == "away"))), M.ZERO)
-    return {"earned": earned, "kept": vault_in(s, lo, hi), "wasted": wasted, "upcoming": upcoming}
+    cash, _cash_day, _aside = M.cash_check(s)
+    debt_paid = sum((e.amount for f in M.funds_in(s, "owed", include_closed=True) for e in f.entries
+                     if e.kind == "payment" and lo <= e.day <= hi and not e.note.startswith("Statement")), M.ZERO)
+    return {"earned": earned, "kept": vault_in(s, lo, hi), "wasted": wasted, "upcoming": upcoming,
+            "cash": cash, "debt_paid": debt_paid}
 
 
-def hold_meeting(s: Session, today: dt.date, *, earned, kept, wasted=0, wasted_on: str = "", upcoming: str = "") -> MoneyMeeting:
+def hold_meeting(s: Session, today: dt.date, *, earned, kept, wasted=0, wasted_on: str = "", upcoming: str = "",
+                 cash_available=None, debt_paid=None) -> MoneyMeeting:
     e, k, w = M.money(earned or 0), M.money(kept or 0), M.money(wasted or 0)
     if k > e and e > 0:
         raise ValidationError("You kept more than you earned this week? Check the numbers (savings from before don't count).")
@@ -257,6 +262,8 @@ def hold_meeting(s: Session, today: dt.date, *, earned, kept, wasted=0, wasted_o
     row = s.get(MoneyMeeting, ws) or MoneyMeeting(week_start=ws)
     row.held_on, row.earned, row.kept, row.wasted = today, e, k, w
     row.wasted_on, row.upcoming = (wasted_on or "").strip(), (upcoming or "").strip()
+    row.cash_available = None if cash_available in (None, "") else M.money(cash_available)
+    row.debt_paid = None if debt_paid in (None, "") else M.money(debt_paid)
     s.add(row)
     s.flush()
     return row
@@ -337,3 +344,39 @@ def streak(s: Session, key: str, today: dt.date) -> int:
         n += 1
         cur = step(cur)
     return n
+
+
+def habit_rhythm(s: Session, key: str, today: dt.date):
+    """Never miss twice, over the last 14 days / 8 weeks / 6 months since you started. Recovery days are skipped
+    for daily habits; the current period stays open until it's kept."""
+    from sqlalchemy import func
+    from lifeos.engines.rhythm import never_twice
+    from lifeos.services import focus as FO
+    period = HABITS[key][0]
+    started = min(x for x in (s.scalar(select(func.min(FundEntry.day))), s.scalar(select(func.min(HabitCheck.day))),
+                              s.scalar(select(func.min(Decision.day))), today) if x is not None)
+    if period == "daily":
+        points = [today - dt.timedelta(days=i) for i in range(13, -1, -1)]
+        start_ok = started
+    elif period == "weekly":
+        points = [week_start(today) - dt.timedelta(days=7 * i) for i in range(7, -1, -1)]
+        start_ok = week_start(started)
+    else:
+        points, cur = [], today
+        for _ in range(6):
+            points.insert(0, cur)
+            cur = cur.replace(day=1) - dt.timedelta(days=1)
+        start_ok = started.replace(day=1)
+    rest = FO.recovery_days(s, points[0], today) if period == "daily" else set()
+    current = {"daily": today, "weekly": week_start(today), "monthly": today}[period]
+    out = []
+    for p in points:
+        if p < start_ok or p in rest:
+            out.append(None)
+            continue
+        st_ = habit_status(s, key, p)
+        if st_ is None:
+            is_current = (p == current) if period != "monthly" else (p.year, p.month) == (today.year, today.month)
+            st_ = None if (is_current or key == "nospend") else False
+        out.append(st_)
+    return never_twice(out)

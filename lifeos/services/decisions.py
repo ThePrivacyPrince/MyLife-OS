@@ -172,3 +172,22 @@ def toward_streak(s: Session, today: dt.date) -> int:
         n += 1
         cur -= dt.timedelta(days=1)
     return n
+
+
+def rhythm(s: Session, today: dt.date):
+    """Never miss twice on toward-days (toward beat away). Days with no log or a recovery day are skipped."""
+    from lifeos.engines.rhythm import never_twice
+    from lifeos.services import focus as FO
+    lo = today - dt.timedelta(days=13)
+    rows = between(s, lo, today)
+    rest = FO.recovery_days(s, lo, today)
+    out = []
+    for i in range(14):
+        d = lo + dt.timedelta(days=i)
+        day_rows = [x for x in rows if x.day == d]
+        if d in rest or not day_rows:
+            out.append(None)
+        else:
+            sm = summarize(day_rows)
+            out.append(sm.toward > sm.away if (sm.toward or sm.away) else None)
+    return never_twice(out)

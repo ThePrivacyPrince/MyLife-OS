@@ -988,6 +988,8 @@ class MoneyMeeting(Base):
     wasted: Mapped[Decimal] = mapped_column(DecimalText, default=Decimal(0))
     wasted_on: Mapped[str] = mapped_column(Text, default="")
     upcoming: Mapped[str] = mapped_column(Text, default="")
+    cash_available: Mapped[Decimal | None] = mapped_column(DecimalText)
+    debt_paid: Mapped[Decimal | None] = mapped_column(DecimalText)
 
 
 class HabitCheck(Base):
@@ -1106,3 +1108,38 @@ class Solution(Base):
     source_id: Mapped[int | None] = mapped_column(ForeignKey("improvements.id"))
     tags: Mapped[str] = mapped_column(String(200), default="")
     created_on: Mapped[dt.date] = mapped_column(Date)
+
+
+# ---------------------------------------------------------------- focus (one task a day, recovery days, parking lot)
+class DailyFocus(Base):
+    """Today's ONE task: a start step, what 'done' means, and a bad-day version that still counts."""
+
+    __tablename__ = "daily_focus"
+    day: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    start_step: Mapped[str] = mapped_column(Text, default="")
+    done_when: Mapped[str] = mapped_column(Text, default="")
+    bad_day: Mapped[str] = mapped_column(Text, default="")
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"))
+    outcome: Mapped[str | None] = mapped_column(String(10))  # done | bad_day (both count as wins)
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
+class RecoveryDay(Base):
+    """A planned recovery day - rest is part of the plan, so nothing counts as missed."""
+
+    __tablename__ = "recovery_days"
+    day: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
+class ParkedIdea(Base):
+    """A new idea, parked. Never acted on the day it appears; decided at the Sunday review."""
+
+    __tablename__ = "parked_ideas"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[dt.date] = mapped_column(Date)
+    text: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(8), default="parked")  # parked | kept | dropped
+    decided_on: Mapped[dt.date | None] = mapped_column(Date)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"))

@@ -607,3 +607,25 @@ def test_int37_ventures_grc_card_tabs_render_and_save(seeded_db):
     at.session_state["uni_view"] = "From work"
     at.run()
     assert not at.exception and any("Power Query" in m.value for m in at.markdown)
+
+
+def test_int38_one_task_park_and_recovery_from_today(seeded_db):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    at.text_input(key="fo_newt").set_value("Draft the AI risk assessment, part 1")
+    at.text_input(key="fo_news").set_value("Open a blank doc, write 5 headings")
+    at.text_input(key="fo_newb").set_value("List the 5 risks as bullets")
+    [b for b in at.button if b.label.startswith("Set the one task")][0].click().run()
+    assert any("Set." in x.value for x in at.success), [e.value for e in at.error]
+    [b for b in at.button if b.label == "🟡 Did the bad-day version"][0].click().run()
+    assert any("Counts as a win" in x.value for x in at.success), [e.value for e in at.error]
+    at.text_input(key="pk_t").set_value("Sell RentalOS to marinas")
+    [b for b in at.button if b.label == "Park"][0].click().run()
+    assert any("Parked" in x.value for x in at.success), [e.value for e in at.error]
+    assert not at.exception, at.exception
+    for page in ("Money", "Mission", "Decisions", "Planner"):
+        at.sidebar.radio[0].set_value(page).run()
+        assert not at.exception, (page, at.exception)
+    at.session_state["pl_view"] = "Weekly review"
+    at.sidebar.radio[0].set_value("Planner").run()
+    assert not at.exception and any("Parking lot" in m.value for m in at.markdown)

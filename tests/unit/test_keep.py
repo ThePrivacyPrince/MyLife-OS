@@ -95,3 +95,13 @@ def test_keep06_no_free_streaks_before_you_started(s):
     debt = M.create_fund(s, name="Tickets", space="owed", target=2000, today=THU)
     M.add_entry(s, debt.id, "payment", 50, day=dt.date(2026, 10, 5), today=THU)
     assert K.streak(s, "nodebt", THU) == 2  # Oct and Nov finished clean; Dec still open
+
+
+def test_keep07_meeting_has_cash_and_debt_paid(s):
+    debt = M.create_fund(s, name="Tickets", space="owed", target=2000, today=THU)
+    K.record_payday(s, 800, THU, obligation_fund_id=debt.id)
+    M.set_cash_on_hand(s, 1300, THU)
+    pre = K.meeting_prefill(s, THU)
+    assert pre["debt_paid"] == D(120) and pre["cash"] == D(1300)
+    m = K.hold_meeting(s, THU, earned=800, kept=480, cash_available=pre["cash"], debt_paid=pre["debt_paid"])
+    assert m.cash_available == D(1300) and m.debt_paid == D(120)

@@ -46,6 +46,8 @@ ADDITIVE_COLUMNS = [
     ("funds", "settle_walkaway", "VARCHAR(40)"),
     ("impulse_checks", "wait_until", "DATETIME"),
     ("ventures", "governed", "BOOLEAN DEFAULT 0"),
+    ("money_meetings", "cash_available", "VARCHAR(40)"),
+    ("money_meetings", "debt_paid", "VARCHAR(40)"),
     ("improvements", "kind", "VARCHAR(12) DEFAULT 'quick'"),
     ("improvements", "hold", "VARCHAR(10)"),
     ("improvements", "hold_reason", "TEXT DEFAULT ''"),
