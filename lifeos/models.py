@@ -209,6 +209,10 @@ class Task(Base):
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
     completed_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
     key_result_id: Mapped[int | None] = mapped_column(ForeignKey("key_results.id"))
+    workspace: Mapped[str | None] = mapped_column(String(20))        # None = follow the pillar's workspace
+    consequence: Mapped[str | None] = mapped_column(String(10))      # severe | major | minor | none (None = not set)
+    tier_override: Mapped[str | None] = mapped_column(String(10))    # critical | high | moderate | low
+    tier_reason: Mapped[str | None] = mapped_column(Text)            # why the override
 
     goal: Mapped[Goal | None] = relationship(back_populates="tasks")
     key_result: Mapped[KeyResult | None] = relationship(back_populates="tasks")
@@ -808,11 +812,12 @@ class IncomeSource(Base):
     __tablename__ = "cap_income_sources"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
-    kind: Mapped[str] = mapped_column(String(12))  # weekly | one_time
+    kind: Mapped[str] = mapped_column(String(12))  # weekly | semimonthly | one_time
+    pay_days: Mapped[str] = mapped_column(String(20), default="")    # semimonthly: e.g. "1,15"
     rate: Mapped[Decimal | None] = mapped_column(DecimalText)          # $/hour (weekly)
     hours_first: Mapped[Decimal | None] = mapped_column(DecimalText)   # first paycheck hours
     hours: Mapped[Decimal | None] = mapped_column(DecimalText)         # regular hours per paycheck
-    amount: Mapped[Decimal | None] = mapped_column(DecimalText)        # gross (one_time)
+    amount: Mapped[Decimal | None] = mapped_column(DecimalText)        # gross (one_time, or each semimonthly check)
     first_date: Mapped[dt.date] = mapped_column(Date)                  # first payday / payment date
     end_date: Mapped[dt.date | None] = mapped_column(Date)             # last payday (weekly)
     take_home_pct: Mapped[Decimal] = mapped_column(DecimalText, default=Decimal(80))
@@ -1016,6 +1021,9 @@ class Venture(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     governed: Mapped[bool] = mapped_column(Boolean, default=False)  # employer/school: approval before deploying
+    workspace: Mapped[str | None] = mapped_column(String(20))
+    closed_on: Mapped[dt.date | None] = mapped_column(Date)
+    closeout: Mapped[str] = mapped_column(Text, default="")          # one-paragraph summary when it ended
 
 
 class Improvement(Base):
@@ -1143,3 +1151,16 @@ class ParkedIdea(Base):
     status: Mapped[str] = mapped_column(String(8), default="parked")  # parked | kept | dropped
     decided_on: Mapped[dt.date | None] = mapped_column(Date)
     task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"))
+
+
+# ---------------------------------------------------------------- lessons learned (per engagement: a job, a contract, a business)
+class Lesson(Base):
+    """A pain point, what worked, an observation of your own work, a lesson or a skill - kept when the engagement ends."""
+
+    __tablename__ = "lessons"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    venture_id: Mapped[int] = mapped_column(ForeignKey("ventures.id"))
+    day: Mapped[dt.date] = mapped_column(Date)
+    kind: Mapped[str] = mapped_column(String(12))   # pain | worked | observation | lesson | skill
+    text: Mapped[str] = mapped_column(Text)
+    carry_forward: Mapped[bool] = mapped_column(Boolean, default=False)  # part of your playbook for the next one

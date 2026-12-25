@@ -36,6 +36,7 @@ DEFAULT_SPLIT = {"vault": 60, "essentials": 20, "obligations": 15, "fun": 5}
 WAIT_RULES = [(Decimal(500), dt.timedelta(days=7), "7 days"), (Decimal(100), dt.timedelta(hours=72), "72 hours"),
               (Decimal(50), dt.timedelta(hours=24), "24 hours")]
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+WEEKEND_RULES = ("before", "after", "on")
 HABITS = {
     "nospend": ("daily", "No unplanned spending", "you tick it"),
     "decisions": ("daily", "Logged my decisions", "from the decision log"),
@@ -49,13 +50,29 @@ HABITS = {
 # ---------------------------------------------------------------- settings
 def settings(s: Session) -> dict:
     raw = M.get_setting(s, "keep.settings")
-    base = {"split": DEFAULT_SPLIT, "payday": 3, "goal": "25000", "level": "1000", "rate_target": 40, "jobs": []}
+    base = {"split": DEFAULT_SPLIT, "payday": 3, "goal": "25000", "level": "1000", "rate_target": 40, "jobs": [],
+            "pay_days": [], "weekend": "before", "roll_obligations": False}
     return {**base, **(json.loads(raw) if raw else {})}
 
 
 def configure(s: Session, *, split: dict | None = None, payday: int | None = None, goal=None, level=None,
-              rate_target: int | None = None, jobs: list | None = None) -> dict:
+              rate_target: int | None = None, jobs: list | None = None, pay_days: list | None = None,
+              weekend: str | None = None, roll_obligations: bool | None = None) -> dict:
     cfg = settings(s)
+    if pay_days is not None:
+        try:
+            days = sorted({int(x) for x in pay_days})
+        except (TypeError, ValueError):
+            raise ValidationError("Pay days are days of the month, e.g. 1 and 15.")
+        if any(not 1 <= x <= 31 for x in days) or len(days) > 4:
+            raise ValidationError("Pay days are 1-31, at most four a month (or none for a weekly payday).")
+        cfg["pay_days"] = days
+    if weekend is not None:
+        if weekend not in WEEKEND_RULES:
+            raise ValidationError("When a payday lands on a weekend: before, after or on.")
+        cfg["weekend"] = weekend
+    if roll_obligations is not None:
+        cfg["roll_obligations"] = bool(roll_obligations)
     if split is not None:
         sp = {k: int(split.get(k, 0)) for k in BUCKETS}
         if sum(sp.values()) != 100 or any(v < 0 for v in sp.values()):
@@ -90,9 +107,71 @@ def import_text(s: Session, text: str) -> dict:
         raise ValidationError(f"Not valid YAML: {str(e).splitlines()[0]}")
     payday = d.get("payday")
     if isinstance(payday, str):
+        if payday.capitalize() not in WEEKDAYS:
+            raise ValidationError("payday is a weekday (e.g. Thursday). For the 1st & 15th use pay_days: [1, 15].")
         payday = WEEKDAYS.index(payday.capitalize())
     return configure(s, split=d.get("split"), payday=payday, goal=d.get("vault_goal"), level=d.get("level"),
-                     rate_target=d.get("savings_rate_target"), jobs=d.get("income_jobs"))
+                     rate_target=d.get("savings_rate_target"), jobs=d.get("income_jobs"), pay_days=d.get("pay_days"),
+                     weekend=d.get("weekend"), roll_obligations=d.get("roll_obligations"))
+
+
+# ---------------------------------------------------------------- pay schedule
+def _scheduled(year: int, month: int, dom: int) -> dt.date:
+    """Day `dom` of the month, or its last day when the month is shorter (31 -> Feb 28)."""
+    nxt = dt.date(year + month // 12, month % 12 + 1, 1)
+    return dt.date(year, month, min(dom, (nxt - dt.timedelta(days=1)).day))
+
+
+def _shift(d: dt.date, rule: str) -> dt.date:
+    if d.weekday() < 5 or rule == "on":
+        return d
+    if rule == "before":
+        return d - dt.timedelta(days=d.weekday() - 4)
+    return d + dt.timedelta(days=7 - d.weekday())
+
+
+def paydays_between(s: Session, lo: dt.date, hi: dt.date) -> list[dt.date]:
+    cfg = settings(s)
+    if not cfg["pay_days"]:
+        start = lo + dt.timedelta(days=(cfg["payday"] - lo.weekday()) % 7)
+        return [start + dt.timedelta(days=7 * i) for i in range(((hi - start).days // 7) + 1)] if start <= hi else []
+    out, y, m = [], lo.year, lo.month
+    # look one month either side: a payday shifted across a month boundary still counts in its window
+    y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    while dt.date(y, m, 1) <= hi + dt.timedelta(days=31):
+        for dom in cfg["pay_days"]:
+            d = _shift(_scheduled(y, m, dom), cfg["weekend"])
+            if lo <= d <= hi:
+                out.append(d)
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return sorted(set(out))
+
+
+def is_payday(s: Session, day: dt.date) -> bool:
+    return bool(paydays_between(s, day, day))
+
+
+def schedule_text(s: Session) -> str:
+    cfg = settings(s)
+    if not cfg["pay_days"]:
+        return f"every {WEEKDAYS[cfg['payday']]}"
+    ords = {1: "1st", 2: "2nd", 3: "3rd", 21: "21st", 22: "22nd", 23: "23rd", 31: "31st"}
+    days = " & ".join(ords.get(x, f"{x}th") for x in cfg["pay_days"])
+    return days + {"before": " (the Friday before when it's a weekend)", "after": " (the Monday after when it's a weekend)",
+                   "on": ""}[cfg["weekend"]]
+
+
+def pay_period(s: Session, day: dt.date) -> tuple[dt.date, dt.date]:
+    """The pay period `day` sits in: from the payday on/before it to the day before the next payday."""
+    cfg = settings(s)
+    if not cfg["pay_days"]:
+        lo = week_start(day)
+        return lo, lo + dt.timedelta(days=6)
+    before = paydays_between(s, day - dt.timedelta(days=40), day)
+    after = paydays_between(s, day + dt.timedelta(days=1), day + dt.timedelta(days=40))
+    lo = before[-1] if before else day
+    hi = (after[0] - dt.timedelta(days=1)) if after else day
+    return lo, hi
 
 
 # ---------------------------------------------------------------- the Vault
@@ -144,10 +223,18 @@ def vault_level(s: Session) -> Level:
 def split_plan(s: Session, amount) -> dict[str, Decimal]:
     """Exact to the cent: rounding leftovers go to the Vault."""
     amt = M.money(amount)
-    sp = settings(s)["split"]
+    cfg = settings(s)
+    sp = cfg["split"]
     out = {k: (amt * Decimal(v) / Decimal(100)).quantize(M.CENT, rounding=ROUND_DOWN) for k, v in sp.items()}
     out["vault"] += amt - sum(out.values())
+    if cfg["roll_obligations"] and out.get("obligations") and not open_debts(s):
+        out["vault"] += out["obligations"]  # debt-free: the obligations share goes to the Vault, not to spending
+        out["obligations"] = M.ZERO
     return out
+
+
+def open_debts(s: Session) -> list[Fund]:
+    return [f for f in M.funds_in(s, "owed") if M.remaining(f) > 0]
 
 
 def record_payday(s: Session, amount, today: dt.date, *, vault_amount=None, obligation_amount=None,
@@ -305,8 +392,8 @@ def habit_status(s: Session, key: str, day: dt.date) -> bool | None:
         got = s.scalar(select(Decision.id).where(Decision.day == day)) is not None
         return True if got else None
     if key == "vault":
-        lo = week_start(day)
-        return True if vault_in(s, lo, lo + dt.timedelta(days=6)) > 0 else None
+        lo, hi = pay_period(s, day)
+        return True if vault_in(s, lo, hi) > 0 else None
     if key == "meeting":
         return True if s.get(MoneyMeeting, week_start(day)) else None
     lo, hi = _month(day)
@@ -358,6 +445,9 @@ def habit_rhythm(s: Session, key: str, today: dt.date):
     if period == "daily":
         points = [today - dt.timedelta(days=i) for i in range(13, -1, -1)]
         start_ok = started
+    elif period == "weekly" and key == "vault" and settings(s)["pay_days"]:
+        points = paydays_between(s, today - dt.timedelta(days=130), today)[-8:] or [today]
+        start_ok = pay_period(s, started)[0]
     elif period == "weekly":
         points = [week_start(today) - dt.timedelta(days=7 * i) for i in range(7, -1, -1)]
         start_ok = week_start(started)
@@ -369,6 +459,8 @@ def habit_rhythm(s: Session, key: str, today: dt.date):
         start_ok = started.replace(day=1)
     rest = FO.recovery_days(s, points[0], today) if period == "daily" else set()
     current = {"daily": today, "weekly": week_start(today), "monthly": today}[period]
+    if key == "vault" and settings(s)["pay_days"]:
+        current = pay_period(s, today)[0]
     out = []
     for p in points:
         if p < start_ok or p in rest:

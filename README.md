@@ -42,6 +42,10 @@ Business · Relationships · Environment · Finances · Education.
 - **Family (private):** custody & co-parenting case management: parenting calendar (scheduled vs actual,
   proposals), append-only chronology and comms log, evidence index, issue register, attorney questions, parenting-plan
   positions, and a Tier 1 action plan pinned to the top of Today ([details](docs/family.md)).
+- **Workspaces, tiers and lessons:** one domain at a time (work, each business, training, money, family, life
+  admin) so nothing irrelevant is on the page. Tasks are tiered TPRM-style by the consequence of missing them, with a
+  written reason and audited overrides. Each engagement keeps its lessons learned and a carry-forward playbook
+  ([details](docs/workspaces.md)).
 - **Focus:** one task a day with a start step and a bad-day version that counts, never-miss-twice rhythm
   instead of reset streaks, recovery days, and a parking lot decided only at the Sunday review ([details](docs/focus.md)).
 - **Ventures:** process improvement across your jobs and businesses, GRC-engineer style: pain points from

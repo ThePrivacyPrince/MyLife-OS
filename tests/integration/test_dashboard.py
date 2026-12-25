@@ -5,6 +5,14 @@ from streamlit.testing.v1 import AppTest
 from lifeos.config import REPO_ROOT
 
 APP = str(REPO_ROOT / "lifeos" / "dashboard" / "app.py")
+def go(at, page):
+    """Open a page: pick the workspace that has it, then the page."""
+    from lifeos.engines.workspaces import owner_of
+    w = owner_of(page)
+    at.sidebar.selectbox(key="ws").set_value(w).run()
+    return at.sidebar.radio(key=f"nav_{w}").set_value(page).run()
+
+
 PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Principles", "Decisions", "Ventures", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
 
 
@@ -19,7 +27,7 @@ def seeded_db(tmp_path, monkeypatch):
 def test_int05_pages_render(seeded_db, page):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value(page).run()
+    go(at, page)
     assert not at.exception, at.exception
 
 
@@ -37,7 +45,7 @@ def test_int07_build_the_whole_chain_from_the_plan_page(seeded_db):
     """Vision -> goal link -> objective -> key result, all through the UI forms."""
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Plan").run()
+    go(at, "Plan")
     at.selectbox(key="v_p").set_value("FIN")
     at.text_input(key="v_t").set_value("Debt-free with real savings")
     [b for b in at.button if b.label == "Add vision"][0].click().run()
@@ -65,7 +73,7 @@ def test_int07_build_the_whole_chain_from_the_plan_page(seeded_db):
 def test_int08_deadline_form_and_timeline(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Plan").run()
+    go(at, "Plan")
     at.selectbox(key="d_t").set_value("goal")
     at.text_input(key="d_c").set_value("FIN-G003")
     [b for b in at.button if b.label == "Save deadline"][0].click().run()
@@ -75,7 +83,7 @@ def test_int08_deadline_form_and_timeline(seeded_db):
     at.text_input(key="d_c").set_value("FIN-G003")
     [b for b in at.button if b.label == "Save deadline"][0].click().run()
     assert any("needs a reason" in e.value for e in at.error)
-    at.sidebar.radio[0].set_value("Timeline").run()
+    go(at, "Timeline")
     assert not at.exception
     assert any("Tax compliance" in m.value for m in at.markdown)
 
@@ -95,6 +103,7 @@ def test_int09_level_and_tracking_key_results_render(seeded_db):
         C.check_in(s, lvl.code, today, 4)
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
+    at.sidebar.selectbox(key="ws").set_value("life").run()   # key results live in Life admin now, not on Today
     assert not at.exception
     texts = " ".join(str(p.proto.text) for p in at.get("progress"))
     assert "4 units (as of" in texts and "of 6 units" in texts and "tracking" in texts
@@ -105,7 +114,7 @@ def test_int09_level_and_tracking_key_results_render(seeded_db):
 def test_int10_planner_views_render(seeded_db, view):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Planner").run()
+    go(at, "Planner")
     at.session_state["pl_view"] = view
     at.run()
     assert not at.exception, at.exception
@@ -117,7 +126,7 @@ def test_int10_planner_views_render(seeded_db, view):
 def test_int11_add_class_schedule_and_save_weekly_review(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Planner").run()
+    go(at, "Planner")
     at.text_input(key="se_t").set_value("Contracts")
     at.multiselect(key="se_days").set_value(["MO", "TU", "WE", "TH", "FR", "SA", "SU"])
     [b for b in at.button if b.label == "Add schedule"][0].click().run()
@@ -156,7 +165,7 @@ def test_int13_priority_edit_without_reason_is_refused_visibly(seeded_db):
 def test_int14_edit_routine(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Recurring").run()
+    go(at, "Recurring")
     k = next(w.key for w in at.text_input if w.key and w.key.startswith("re_t"))
     at.text_input(key=k).set_value("Bedroom reset (10 min)")
     btn = [b for b in at.button if b.label == "Save routine"]
@@ -199,7 +208,7 @@ def test_int15_outcome_then_evening_check_then_yesterday_card(seeded_db):
 def test_int16_planner_outcome_manager_and_review_closeout(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Planner").run()
+    go(at, "Planner")
     at.text_input(key="oa_t").set_value("Stipend amount confirmed in writing")
     [b for b in at.button if b.label == "Add outcome"][0].click().run()
     assert any("Outcome added" in x.value for x in at.success), [e.value for e in at.error]
@@ -215,7 +224,7 @@ def test_int16_planner_outcome_manager_and_review_closeout(seeded_db):
 def test_int17_all_tasks_views(seeded_db, view):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("All tasks").run()
+    go(at, "All tasks")
     at.session_state["all_view"] = view
     at.run()
     assert not at.exception, at.exception
@@ -231,7 +240,7 @@ def test_int17_all_tasks_views(seeded_db, view):
 def test_int18_timeline_views(seeded_db, view):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Timeline").run()
+    go(at, "Timeline")
     at.session_state["tl_view"] = view
     at.run()
     assert not at.exception, at.exception
@@ -240,7 +249,7 @@ def test_int18_timeline_views(seeded_db, view):
 def test_int19_set_a_deadline_from_the_timeline(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Timeline").run()
+    go(at, "Timeline")
     [b for b in at.button if b.label == "Set"][0].click().run()
     assert not at.exception
     assert any("Deadline set" in x.value for x in at.success), [e.value for e in at.error]
@@ -250,7 +259,7 @@ def test_int19_set_a_deadline_from_the_timeline(seeded_db):
 def test_int20_money_add_fund_set_aside_and_before_you_buy(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Money").run()
+    go(at, "Money")
     assert not at.exception
     at.text_input(key="afnholiday").set_value("Christmas 2026")
     at.text_input(key="aftholiday").set_value("300")
@@ -273,7 +282,7 @@ def test_int20_money_add_fund_set_aside_and_before_you_buy(seeded_db):
 def test_int21_deals_views_and_add_listing(seeded_db, view):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Deals").run()
+    go(at, "Deals")
     at.text_input(key="na_t").set_value("2019 Yamaha VX Cruiser - Kingston")
     at.text_input(key="na_p").set_value("4800")
     [b for b in at.button if b.label == "Add listing"][0].click().run()
@@ -289,7 +298,7 @@ def test_int21_deals_views_and_add_listing(seeded_db, view):
 def test_int22_university_views(seeded_db, view):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("University").run()
+    go(at, "University")
     at.session_state["uni_view"] = view
     at.run()
     assert not at.exception, at.exception
@@ -298,7 +307,7 @@ def test_int22_university_views(seeded_db, view):
 def test_int23_start_unit_then_review_a_card(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("University").run()
+    go(at, "University")
     [b for b in at.button if b.label == "Start this unit"][0].click().run()
     assert any("Unit started" in x.value for x in at.success), [e.value for e in at.error]
     at.session_state["uni_view"] = "Review"
@@ -311,7 +320,7 @@ def test_int23_start_unit_then_review_a_card(seeded_db):
 def test_int24_write_a_daily_study_note(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("University").run()
+    go(at, "University")
     at.session_state["uni_view"] = "Notes"
     at.run()
     at.text_area(key="nt_body").set_value("Order of precedence decides MSA vs order form conflicts #contracts")
@@ -326,7 +335,7 @@ def test_int24_write_a_daily_study_note(seeded_db):
 def test_int25_job_prep_role_to_strategy_requirements_and_task(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Jobs").run()
+    go(at, "Jobs")
     assert not at.exception, at.exception
     at.text_input(key="jr_company").set_value("Acme")
     at.text_input(key="jr_title").set_value("Legal Operations Assistant")
@@ -354,14 +363,14 @@ def test_int25_job_prep_role_to_strategy_requirements_and_task(seeded_db):
         at.session_state["job_view"] = v
         at.run()
         assert not at.exception, at.exception
-    at.sidebar.radio[0].set_value("Today").run()
+    go(at, "Today")
     assert not at.exception
 
 
 def test_int26_studio_brand_then_piece_to_posted(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Studio").run()
+    go(at, "Studio")
     assert not at.exception, at.exception
     at.session_state["studio_view"] = "Brands"
     at.run()
@@ -376,14 +385,14 @@ def test_int26_studio_brand_then_piece_to_posted(seeded_db):
     assert any("Piece added" in x.value for x in at.success), [e.value for e in at.error]
     [b for b in at.button if b.label == "📋 Schedule it"][0].click().run()
     assert not at.exception, at.exception
-    at.sidebar.radio[0].set_value("Today").run()
+    go(at, "Today")
     assert not at.exception
 
 
 def test_int27_debt_playbook_terms_plan_and_micro_payment(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Money").run()
+    go(at, "Money")
     assert not at.exception, at.exception
     from lifeos.config import get_settings
     from lifeos.db import make_engine, init_db, session_factory, unit_of_work
@@ -409,7 +418,7 @@ def test_int27_debt_playbook_terms_plan_and_micro_payment(seeded_db):
     goal = [b for b in at.button if b.label.startswith("🎯 Make")]
     goal[0].click().run()
     assert not at.exception, at.exception
-    at.sidebar.radio[0].set_value("Today").run()
+    go(at, "Today")
     assert not at.exception
 
 
@@ -429,7 +438,7 @@ phases:
 """)
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Capital").run()
+    go(at, "Capital")
     assert not at.exception, at.exception
     at.text_input(key="cp_path").set_value(str(f))
     [b for b in at.button if b.label == "Import"][0].click().run()
@@ -437,14 +446,14 @@ phases:
     [b for b in at.button if b.label == "Create a Money fund for it"][0].click().run()
     assert any("Fund created" in x.value for x in at.success), [e.value for e in at.error]
     assert not at.exception, at.exception
-    at.sidebar.radio[0].set_value("Today").run()
+    go(at, "Today")
     assert not at.exception
 
 
 def test_int29_missing_plan_file_shows_an_error_not_a_crash(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Capital").run()
+    go(at, "Capital")
     at.text_input(key="cp_path").set_value("data/plans/not-there.yaml")
     [b for b in at.button if b.label == "Import"][0].click().run()
     assert not at.exception, at.exception
@@ -454,10 +463,8 @@ def test_int29_missing_plan_file_shows_an_error_not_a_crash(seeded_db):
 def test_int30_family_import_calendar_and_records(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    assert at.sidebar.radio[0].options[0] == "Today"
-    rest = at.sidebar.radio[0].options[1:]
-    assert rest == sorted(rest, key=str.lower)
-    at.sidebar.radio[0].set_value("Family").run()
+    assert at.sidebar.selectbox(key="ws").options[0].endswith("Today")
+    go(at, "Family")
     assert not at.exception, at.exception
     from lifeos.config import get_settings
     from lifeos.db import make_engine, init_db, session_factory, unit_of_work
@@ -473,14 +480,14 @@ def test_int30_family_import_calendar_and_records(seeded_db):
     at.date_input(key="fechronologyd").set_value(dt.date(2025, 8, 30))
     [b for b in at.button if b.label == "Save"][0].click().run()
     assert any("Saved" in x.value for x in at.success), [e.value for e in at.error]
-    at.sidebar.radio[0].set_value("Today").run()
+    go(at, "Today")
     assert not at.exception
 
 
 def test_int31_family_grc_load_framework_and_every_tab(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Family").run()
+    go(at, "Family")
     [b for b in at.button if b.label == "📚 Load the NY custody framework"][0].click().run()
     assert any("Framework loaded" in x.value for x in at.success), [e.value for e in at.error]
     assert not at.exception, at.exception
@@ -506,7 +513,7 @@ def test_int32_mission_import_check_in_and_today(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
     assert not at.exception, at.exception
-    at.sidebar.radio[0].set_value("Mission").run()
+    go(at, "Mission")
     assert not at.exception, at.exception
     [b for b in at.button if b.label == "Save check-in"][0].click().run()
     assert any("Check-in saved" in x.value for x in at.success) or at.error, "saves or explains"
@@ -516,7 +523,7 @@ def test_int32_mission_import_check_in_and_today(seeded_db):
 def test_int33_principles_add_seal_live_and_banner(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Principles").run()
+    go(at, "Principles")
     assert not at.exception, at.exception
     at.text_input(key="pr_text").set_value("Selective, not scattered.")
     at.text_area(key="pr_why").set_value("Focus compounds.")
@@ -525,7 +532,7 @@ def test_int33_principles_add_seal_live_and_banner(seeded_db):
     assert any("Principle added" in x.value for x in at.success), [e.value for e in at.error]
     [b for b in at.button if b.label == "✔ I lived this today"][0].click().run()
     assert any("Logged" in x.value for x in at.success)
-    at.sidebar.radio[0].set_value("Today").run()
+    go(at, "Today")
     assert not at.exception
     assert any("Selective, not scattered" in m.value for m in at.markdown)
 
@@ -540,7 +547,7 @@ def test_int34_quick_decision_from_today_and_decisions_page(seeded_db):
     [b for b in at.button if b.label == "Log"][0].click().run()
     assert any("Logged" in x.value for x in at.success), [e.value for e in at.error]
     assert not at.exception, at.exception
-    at.sidebar.radio[0].set_value("Decisions").run()
+    go(at, "Decisions")
     assert not at.exception, at.exception
     assert any("DoorDash" in m.value for m in at.markdown)
 
@@ -548,7 +555,7 @@ def test_int34_quick_decision_from_today_and_decisions_page(seeded_db):
 def test_int35_keep_payday_meeting_and_habits(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Money").run()
+    go(at, "Money")
     assert not at.exception, at.exception
     at.text_input(key="pd_amt").set_value("800").run()
     assert not at.exception, at.exception
@@ -559,14 +566,14 @@ def test_int35_keep_payday_meeting_and_habits(seeded_db):
     assert any("Meeting done" in x.value for x in at.success), [e.value for e in at.error]
     [b for b in at.button if b.label == "✅ Yes"][0].click().run()
     assert not at.exception, at.exception
-    at.sidebar.radio[0].set_value("Capital").run()
+    go(at, "Capital")
     assert not at.exception and any("Vault level" in m.value for m in at.markdown)
 
 
 def test_int36_ventures_add_spot_and_measure(seeded_db):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Ventures").run()
+    go(at, "Ventures")
     assert not at.exception, at.exception
     at.text_input(key="nv_n").set_value("Jet Life Jet Skis")
     [b for b in at.button if b.label == "Add venture"][0].click().run()
@@ -593,7 +600,7 @@ def test_int37_ventures_grc_card_tabs_render_and_save(seeded_db):
         iid = i.id
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
-    at.sidebar.radio[0].set_value("Ventures").run()
+    go(at, "Ventures")
     assert not at.exception, at.exception
     at.text_area(key=f"im{iid}root_cause").set_value("No validation on entry")
     at.selectbox(key=f"im{iid}likelihood").set_value(4)
@@ -603,7 +610,7 @@ def test_int37_ventures_grc_card_tabs_render_and_save(seeded_db):
     with unit_of_work(session_factory(eng)) as s:
         i = V.get(s, iid)
         assert i.root_cause == "No validation on entry" and i.likelihood == 4 and i.kind == "grc"
-    at.sidebar.radio[0].set_value("University").run()
+    go(at, "University")
     at.session_state["uni_view"] = "From work"
     at.run()
     assert not at.exception and any("Power Query" in m.value for m in at.markdown)
@@ -624,8 +631,60 @@ def test_int38_one_task_park_and_recovery_from_today(seeded_db):
     assert any("Parked" in x.value for x in at.success), [e.value for e in at.error]
     assert not at.exception, at.exception
     for page in ("Money", "Mission", "Decisions", "Planner"):
-        at.sidebar.radio[0].set_value(page).run()
+        go(at, page)
         assert not at.exception, (page, at.exception)
     at.session_state["pl_view"] = "Weekly review"
-    at.sidebar.radio[0].set_value("Planner").run()
+    go(at, "Planner")
     assert not at.exception and any("Parking lot" in m.value for m in at.markdown)
+
+
+@pytest.mark.parametrize("w", ["work", "biz_a", "biz_b", "training", "money", "family", "life"])
+def test_int39_every_workspace_home_renders(seeded_db, w):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    at.sidebar.selectbox(key="ws").set_value(w).run()
+    assert not at.exception, at.exception
+    assert at.sidebar.radio(key=f"nav_{w}").value == "Home"
+    assert any("Moderate" in m.value or "Critical" in m.value for m in at.markdown)  # the tier tiles
+
+
+def test_int40_quick_add_lands_in_workspace_and_lessons_close_out(seeded_db):
+    from lifeos.config import get_settings
+    from lifeos.db import make_engine, init_db, session_factory, unit_of_work
+    from lifeos.models import Task, Venture
+    from sqlalchemy import select
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    at.sidebar.selectbox(key="ws").set_value("work").run()
+    at.text_input(key="qa_t_work").set_value("Draft the vendor tiering memo")
+    at.selectbox(key="qa_c_work").set_value("major")
+    [b for b in at.button if b.label == "Add"][0].click().run()
+    assert any("Added to Work" in x.value for x in at.success), [e.value for e in at.error]
+    eng = make_engine(get_settings().database_url)
+    init_db(eng)
+    with unit_of_work(session_factory(eng)) as s:
+        t = s.scalar(select(Task).where(Task.title == "Draft the vendor tiering memo"))
+        assert (t.workspace, t.consequence) == ("work", "major")
+    # the task doesn't show up in another workspace
+    at.sidebar.selectbox(key="ws").set_value("biz_a").run()
+    assert not any("Draft the vendor tiering memo" in m.value for m in at.markdown)
+    # lessons: add the engagement in the work workspace, log, close
+    at.sidebar.selectbox(key="ws").set_value("work").run()
+    at.sidebar.radio(key="nav_work").set_value("Ventures").run()
+    at.text_input(key="nv_n").set_value("Old Job")
+    at.selectbox(key="nv_k").set_value("job")
+    [b for b in at.button if b.label == "Add venture"][0].click().run()
+    assert any("Venture added" in x.value for x in at.success), [e.value for e in at.error]
+    at.sidebar.radio(key="nav_work").set_value("Lessons").run()
+    assert not at.exception, at.exception
+    at.text_input(key="ls_t").set_value("Irrelevant routes on screen caused attention fatigue")
+    at.checkbox(key="ls_cf").check()
+    [b for b in at.button if b.label == "Log it"][0].click().run()
+    assert any("Logged" in x.value for x in at.success), [e.value for e in at.error]
+    at.text_area(key="ls_close").set_value("Overnights didn't fit; moved to a day contract.")
+    [b for b in at.button if b.label == "Close Old Job"][0].click().run()
+    assert any("closed - lessons kept" in x.value for x in at.success), [e.value for e in at.error]
+    with unit_of_work(session_factory(eng)) as s:
+        assert s.scalar(select(Venture).where(Venture.name == "Old Job")).active is False
+    assert any("Playbook" in h.value for h in at.subheader)
+    assert not at.exception, at.exception

@@ -20,14 +20,15 @@ def _c(x: Decimal) -> Decimal:
 class Source:
     key: int | str
     name: str
-    kind: str                      # weekly | one_time
+    kind: str                      # weekly | semimonthly | one_time
     first_date: dt.date
     take_home_pct: Decimal
     rate: Decimal | None = None
     hours_first: Decimal | None = None
     hours: Decimal | None = None
     end_date: dt.date | None = None
-    amount: Decimal | None = None
+    amount: Decimal | None = None   # gross: the one-time payment, or each semimonthly paycheck
+    pay_days: tuple[int, ...] = (1, 15)
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,19 @@ def payments(sources: list[Source], lo: dt.date, hi: dt.date) -> list[Payment]:
         if src.kind == "one_time":
             if src.amount is not None and lo <= src.first_date <= hi:
                 out.append(Payment(src.first_date, src.key, src.amount, _c(src.amount * pct)))
+            continue
+        if src.kind == "semimonthly":
+            if src.amount is None:
+                continue
+            last = min(hi, src.end_date or hi)
+            y, m = src.first_date.year, src.first_date.month
+            while dt.date(y, m, 1) <= last:
+                nxt = dt.date(y + m // 12, m % 12 + 1, 1)
+                for dom in src.pay_days:
+                    d = dt.date(y, m, min(dom, (nxt - dt.timedelta(days=1)).day))
+                    if src.first_date <= d <= last and d >= lo:
+                        out.append(Payment(d, src.key, src.amount, _c(src.amount * pct)))
+                y, m = nxt.year, nxt.month
             continue
         if src.rate is None or src.hours is None:
             continue

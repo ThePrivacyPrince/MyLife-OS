@@ -69,7 +69,7 @@ def _log(s: Session, i: Improvement, event: str, frm=None, to=None) -> None:
 
 # ---------------------------------------------------------------- ventures
 def add_venture(s: Session, name: str, *, kind: str = "business", role: str = "", parent_id: int | None = None,
-                description: str = "", governed: bool | None = None) -> Venture:
+                description: str = "", governed: bool | None = None, workspace: str | None = None) -> Venture:
     name = (name or "").strip()
     if not name:
         raise ValidationError("Name the venture.")
@@ -82,7 +82,8 @@ def add_venture(s: Session, name: str, *, kind: str = "business", role: str = ""
     if s.scalar(select(Venture).where(Venture.name.ilike(name), Venture.active.is_(True))):
         raise ValidationError(f"{name} already exists.")
     v = Venture(name=name[:120], kind=kind, role=(role or "").strip(), parent_id=parent_id,
-                description=(description or "").strip(), governed=(kind == "job") if governed is None else bool(governed))
+                description=(description or "").strip(), governed=(kind == "job") if governed is None else bool(governed),
+                workspace=workspace or (get_venture(s, parent_id).workspace if parent_id else None))
     s.add(v)
     s.flush()
     return v

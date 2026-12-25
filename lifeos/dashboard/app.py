@@ -42,6 +42,10 @@ from lifeos.services import decisions as DL
 from lifeos.services import keep as K
 from lifeos.services import ventures as VN
 from lifeos.services import focus as FO
+from lifeos.services import focus_areas as FA
+from lifeos.services import lessons as LS
+from lifeos.engines import tiering as TR
+from lifeos.engines import workspaces as WSE
 from lifeos.models import MoneyMeeting as MoneyMeetingModel
 from lifeos.engines import jobprep as JP
 from lifeos.engines import learning as LRN
@@ -102,23 +106,43 @@ def val(key: str, default=None):
 
 
 # ------------------------------------------------------------------ sidebar
+# One workspace at a time: only its pages, only its tasks. Critical items from elsewhere still break through.
+s = _factory()()
+_WS_NAMES = FA.names(s)
 st.sidebar.title("◎ LIFE OS")
-# Today is home; everything else A-Z
-PAGES = ["Today"] + sorted(["Add", "All tasks", "Capital", "Deals", "Decisions", "Family", "Jobs", "Money", "Plan", "Planner",
-                            "Mission", "Principles", "Recurring", "Review", "Studio", "Timeline", "University", "Ventures"], key=str.lower)
-page = st.sidebar.radio("View", PAGES, label_visibility="collapsed", key="nav")
+ws: str = st.sidebar.selectbox("Workspace", WSE.ORDER, key="ws",
+                               format_func=lambda k: f"{_WS_NAMES[k]['icon']} {_WS_NAMES[k]['name']}")
+WS_PAGES = list(WSE.WORKSPACES[ws].pages)
+page = st.sidebar.radio("View", WS_PAGES, label_visibility="collapsed", key=f"nav_{ws}",
+                        format_func=lambda p: "🏠 Home" if p == "Home" else p)
 day: dt.date = st.sidebar.date_input("Planning date", value=get_settings().today())
-pillar_filter = st.sidebar.multiselect("Pillars", list(ICON), format_func=lambda c: f"{ICON[c]} {c}")
-kind_filter = st.sidebar.radio("Task type", ["All", "One-time", "Recurring"], horizontal=True)
+pillar_filter: list[str] = []
+kind_filter = "All"
+if ws == WSE.LIFE:
+    with st.sidebar.expander("Filters"):
+        pillar_filter = st.multiselect("Pillars", list(ICON), format_func=lambda c: f"{ICON[c]} {c}")
+        kind_filter = st.radio("Task type", ["All", "One-time", "Recurring"], horizontal=True)
+st.sidebar.caption(WSE.WORKSPACES[ws].blurb)
 st.sidebar.caption("Automate the repetitive. Systematize the important. Measure the meaningful.")
 
 
+def in_scope(t: Task) -> bool:
+    """Does this task belong on the page of the current workspace?"""
+    return WSE.shows(ws, FA.of_task(t))
+
+
 def visible(t: Task) -> bool:
+    if not in_scope(t):
+        return False
     if pillar_filter and t.pillar_code not in pillar_filter:
         return False
     if kind_filter == "One-time" and t.is_recurring:
         return False
     return not (kind_filter == "Recurring" and not t.is_recurring)
+
+
+def go_to(workspace: str, target: str = "Home") -> None:
+    SS["ws"], SS[f"nav_{workspace}"] = workspace, target
 
 
 if "flash" in SS:
@@ -127,7 +151,6 @@ if "flash" in SS:
     for w in SS.pop("plan_warnings", []) if kind == "success" else []:
         st.info(w, icon="🧭")
 
-s = _factory()()
 
 
 # ------------------------------------------------------------------ task card
@@ -148,13 +171,18 @@ def meta_line(t: Task, overdue: bool = False) -> str:
     return " · ".join(bits)
 
 
-def task_card(t: Task, gate=None, overdue: bool = False, prefix: str = "") -> None:
+def task_card(t: Task, gate=None, overdue: bool = False, prefix: str = "", tiered: TR.Tiered | None = None,
+              show_ws: bool = False) -> None:
     k = f"{prefix}{t.id}"
     gated = gate is not None and not gate.allowed
     with st.container(border=True):
         left, b1, b2 = st.columns([7, 1.3, 1.3])
         left.markdown(f"{'🔒 ' if gated else ''}**{t.title}**")
-        left.caption(meta_line(t, overdue))
+        left.caption((f"{FA.label(s, FA.of_task(t))} · " if show_ws else "") + meta_line(t, overdue))
+        if tiered is not None:
+            left.caption(f"{TR.LABEL[tiered.tier]} · " + " · ".join(tiered.rationale))
+            if tiered.mismatch:
+                left.caption(f":orange[⚖️ {tiered.mismatch}]")
         chain = C.lineage(t)
         if chain:
             left.caption("↑ serves: " + " → ".join(f"{l.title}" for l in chain))
@@ -172,6 +200,34 @@ def task_card(t: Task, gate=None, overdue: bool = False, prefix: str = "") -> No
                       on_click=act, args=(lambda s, i=t.id: T.transition(s, i, S.PENDING, today=day), "Back to pending"))
         with st.expander("More"):
             task_actions(t, k, gated)
+
+
+def tier_form(t: Task, k: str) -> None:
+    """Where the task lives and how much it matters - each change is on the task's history."""
+    r = FA.tier_of(s, t, day)
+    st.markdown(f"**{TR.LABEL[r.tier]}**" + (f" (rubric says {TR.LABEL[r.computed]})" if r.overridden else ""))
+    st.caption(" · ".join(r.rationale))
+    wss = [w for w in WSE.ORDER if w != WSE.HOME]
+    cur = t.workspace if t.workspace in wss else None
+    c = st.columns([3, 1])
+    c[0].selectbox("Workspace", [None] + wss, index=([None] + wss).index(cur), key=f"tw{k}",
+                   format_func=lambda w: f"Follow the pillar ({FA.label(s, WSE.default_for_pillar(t.pillar_code))})"
+                   if w is None else FA.label(s, w))
+    c[1].button("Move", key=f"twb{k}", on_click=act, args=(lambda s, i=t.id: FA.move_task(s, i, val(f"tw{k}")), "Moved"))
+    c = st.columns([3, 1])
+    cons = [None] + list(TR.CONSEQUENCES)
+    c[0].selectbox("Consequence if it's missed", cons, index=cons.index(t.consequence) if t.consequence in cons else 0,
+                   key=f"tc{k}", format_func=lambda x: "Not set (tier follows the priority)" if x is None
+                   else TR.CONSEQUENCES[x][1])
+    c[1].button("Set", key=f"tcb{k}", on_click=act, args=(lambda s, i=t.id: FA.set_consequence(s, i, val(f"tc{k}")),
+                "Consequence set"))
+    c = st.columns([1.4, 2.6, 1])
+    tiers = [None] + list(TR.TIERS)
+    c[0].selectbox("Override tier", tiers, index=tiers.index(t.tier_override) if t.tier_override in tiers else 0,
+                   key=f"to{k}", format_func=lambda x: "No override" if x is None else TR.LABEL[x])
+    c[1].text_input("Why the rubric is wrong here", key=f"tor{k}", value=t.tier_reason or "")
+    c[2].button("Apply", key=f"tob{k}", on_click=act, args=(
+        lambda s, i=t.id: FA.override_tier(s, i, val(f"to{k}"), val(f"tor{k}", "")), "Tier updated"))
 
 
 def edit_form(t: Task, k: str) -> None:
@@ -262,10 +318,12 @@ def routine_edit_form(tpl: RecurringTemplate) -> None:
 
 def task_actions(t: Task, k: str, gated: bool) -> None:
     allowed = TRANSITIONS[S(t.status)]
-    edit_tab, *tabs = st.tabs(["✏️ Edit", "Block / wait", "Defer / cancel", "Priority", "Reschedule", "Evidence",
-                               "History", "Link ↑"] + (["Override"] if gated else []))
+    edit_tab, tier_tab, *tabs = st.tabs(["✏️ Edit", "🎚️ Tier & workspace", "Block / wait", "Defer / cancel", "Priority",
+                                         "Reschedule", "Evidence", "History", "Link ↑"] + (["Override"] if gated else []))
     with edit_tab:
         edit_form(t, k)
+    with tier_tab:
+        tier_form(t, k)
     with tabs[0]:
         st.text_input("Reason", key=f"br{k}", placeholder="What is it waiting on?")
         st.date_input("Follow up on", key=f"bf{k}", value=day + dt.timedelta(days=2))
@@ -1737,7 +1795,7 @@ def pl_open_day(d: dt.date) -> None:
 
 
 def go_weekly_review(week: dt.date) -> None:
-    SS["nav"], SS["pl_view"], SS["pl_anchor"] = "Planner", "Weekly review", week
+    SS["ws"], SS["nav_life"], SS["pl_view"], SS["pl_anchor"] = WSE.LIFE, "Planner", "Weekly review", week
 
 
 def _short(text: str, n: int = 34) -> str:
@@ -2755,19 +2813,25 @@ def page_capital() -> None:
         with st.expander("➕ Add income"):
             c = st.columns(3)
             c[0].text_input("Name", key="cn_name", placeholder="e.g. Part-time GRC contract")
-            c[1].selectbox("Kind", ["weekly", "one_time"], key="cn_kind", format_func=lambda k: "Weekly paycheck" if k == "weekly" else "One-time payment")
+            c[1].selectbox("Kind", ["weekly", "semimonthly", "one_time"], key="cn_kind",
+                           format_func=lambda k: {"weekly": "Weekly paycheck (hourly)", "semimonthly": "Salary, twice a month",
+                                                  "one_time": "One-time payment"}[k])
             c[2].text_input("Take-home %", value="80", key="cn_pct")
             c = st.columns(5)
             c[0].text_input("Hourly rate $", key="cn_rate")
             c[1].text_input("Hours (first check)", key="cn_h1")
             c[2].text_input("Hours (regular)", key="cn_h")
-            c[3].text_input("One-time gross $", key="cn_amt")
+            c[3].text_input("Gross $ (one-time, or per salary check)", key="cn_amt",
+                            help="Salary twice a month: annual gross / 24.")
             c[4].date_input("First payday / date", value=None, key="cn_first")
-            st.date_input("Last payday (weekly)", value=None, key="cn_end")
+            c = st.columns(2)
+            c[0].date_input("Last payday (weekly / salary)", value=None, key="cn_end")
+            c[1].text_input("Salary pay days", value="1, 15", key="cn_pdays", help="Twice a month: the two days, e.g. 1, 15.")
             st.button("Add income", key="cn_add", on_click=act, args=(lambda s: CP.add_source(
                 s, name=val("cn_name", ""), kind=val("cn_kind"), first_date=val("cn_first") or day,
                 take_home_pct=val("cn_pct", "80") or "80", rate=val("cn_rate"), hours_first=val("cn_h1"), hours=val("cn_h"),
-                end_date=val("cn_end"), amount=val("cn_amt")), "Income added to the forecast"))
+                end_date=val("cn_end"), amount=val("cn_amt"), pay_days=val("cn_pdays", "1, 15")),
+                "Income added to the forecast"))
     with t[3]:
         rows = CP.accelerate(s, day)
         if rows:
@@ -3691,7 +3755,7 @@ def habits_strip() -> None:
 
 def payday_autopilot() -> None:
     cfg = K.settings(s)
-    st.caption(f"Payday is {K.WEEKDAYS[cfg['payday']]}. Enter the real take-home, move the money in your bank app, then "
+    st.caption(f"Payday is {K.schedule_text(s)}. Enter the real take-home, move the money in your bank app, then "
                "record it here. Cover food, gas, your son and urgent bills first if this week is tight.")
     c = st.columns([1, 2])
     c[0].text_input("Take-home this paycheck", key="pd_amt", placeholder="$")
@@ -3710,6 +3774,8 @@ def payday_autopilot() -> None:
             f'<div style="font-size:12px;color:#5b615d">{icon} {name} · {cfg["split"][k]}%</div>'
             f'<div style="font-size:26px;font-weight:700;margin:4px 0">{M.fmt(plan[k])}</div>'
             f'<div style="font-size:12px;color:#5b615d">{desc}</div></div>', unsafe_allow_html=True)
+    if cfg["roll_obligations"] and not K.open_debts(s) and cfg["split"].get("obligations"):
+        st.success("Debt-free: the obligations share rolls into the Vault, not into spending.", icon="🎉")
     debts = DP.debts(s, "plan") + DP.debts(s, "settle")
     target = DP.plan(s).target
     ids = [f.id for f in debts]
@@ -3789,7 +3855,15 @@ def keep_settings() -> None:
         col.number_input(f"{K.BUCKETS[k][0]} {K.BUCKETS[k][1]} %", min_value=0, max_value=100, value=int(cfg["split"][k]),
                          key=f"ks_{k}")
     c = st.columns(4)
-    c[0].selectbox("Payday", list(range(7)), index=cfg["payday"], key="ks_pd", format_func=lambda i: K.WEEKDAYS[i])
+    c[0].selectbox("Weekly payday", list(range(7)), index=cfg["payday"], key="ks_pd", format_func=lambda i: K.WEEKDAYS[i],
+                   help="Used only when no pay days of the month are set.")
+    c[1].text_input("…or pay days of the month", value=", ".join(map(str, cfg["pay_days"])), key="ks_pdays",
+                    placeholder="e.g. 1, 15", help="Twice a month? Enter both days. Leave empty for a weekly payday.")
+    c[2].selectbox("Payday on a weekend", list(K.WEEKEND_RULES), index=list(K.WEEKEND_RULES).index(cfg["weekend"]),
+                   key="ks_wk", format_func=lambda r: {"before": "Paid the Friday before", "after": "Paid the Monday after",
+                                                       "on": "Paid that day"}[r])
+    c[3].checkbox("Debt-free → obligations share goes to the Vault", value=cfg["roll_obligations"], key="ks_roll")
+    c = st.columns(4)
     c[1].text_input("Vault goal $", value=cfg["goal"], key="ks_goal")
     c[2].text_input("Level size $", value=cfg["level"], key="ks_lv")
     c[3].number_input("Savings-rate target %", 1, 100, int(cfg["rate_target"]), key="ks_rt")
@@ -3805,7 +3879,9 @@ def keep_settings() -> None:
         for i in sorted(ed.get("deleted_rows") or [], reverse=True):
             jobs.pop(int(i))
         K.configure(s, split={k: val(f"ks_{k}") for k in K.BUCKETS}, payday=val("ks_pd"), goal=val("ks_goal"),
-                    level=val("ks_lv"), rate_target=val("ks_rt"), jobs=jobs)
+                    level=val("ks_lv"), rate_target=val("ks_rt"), jobs=jobs,
+                    pay_days=[x for x in str(val("ks_pdays", "")).replace("&", ",").split(",") if x.strip()],
+                    weekend=val("ks_wk"), roll_obligations=val("ks_roll"))
     st.button("Save settings", key="ks_save", on_click=act, args=(save, "Saved"))
     up = st.file_uploader("…or import a Keep settings file (.yaml)", type=["yaml", "yml", "txt"], key="ks_up")
     if up is not None:
@@ -3819,7 +3895,7 @@ def keep_panel() -> None:
     st.caption("A system that keeps money even when motivation is low: automate the good, add friction to the bad, "
                "and make keeping a habit you can see.")
     habits_strip()
-    pay = day.weekday() == K.settings(s)["payday"]
+    pay = K.is_payday(s, day)
     with st.expander("💵 Payday autopilot", expanded=pay):
         payday_autopilot()
     met = s.get(MoneyMeetingModel, K.week_start(day)) is not None
@@ -4084,8 +4160,23 @@ def page_ventures() -> None:
                "document. Proof scales with the problem: a quick fix needs the basics; a GRC engineering project needs "
                "root cause, risk assessment, control design, effectiveness testing and monitoring.")
     vs = VN.ventures(s)
+    if ws not in WSE.SEE_ALL:
+        mine = {v.id for v in vs if v.workspace == ws}
+        mine |= {v.id for v in vs if v.parent_id in mine}
+        loose = [v for v in vs if v.workspace is None]
+        vs = [v for v in vs if v.id in mine]
+        if loose:
+            with st.expander(f"🔗 Link a venture to {FA.label(s, ws)}", expanded=not vs):
+                c = st.columns([3, 1])
+                c[0].selectbox("Venture", [v.id for v in loose], key=f"vn_link_{ws}",
+                               format_func=lambda i: VN.label(s, VN.get_venture(s, i)))
+                c[1].button("Link", key=f"vn_link_b_{ws}", on_click=act, args=(
+                    lambda s: FA.set_venture_workspace(s, val(f"vn_link_{ws}"), ws), "Linked"))
+        if SS.get("vn_pick") not in ["all"] + [v.id for v in vs]:
+            SS["vn_pick"] = "all"
     if not vs:
-        st.info("Add your ventures first (🏢 Ventures tab).")
+        st.info("Add your ventures first (🏢 Ventures tab)." if ws in WSE.SEE_ALL else
+                "No venture in this workspace yet - link one above, or add it in 🧭 Life admin → Ventures.")
     opts = ["all"] + [v.id for v in vs]
     SS.setdefault("vn_pick", "all")
     pick = st.segmented_control("Venture", opts, key="vn_pick", label_visibility="collapsed",
@@ -4209,7 +4300,8 @@ def page_ventures() -> None:
             st.selectbox("Under (optional)", [None] + parents, key="nv_p",
                          format_func=lambda x: "- top level" if x is None else VN.get_venture(s, x).name)
             st.button("Add venture", key="nv_b", on_click=act, args=(lambda s: VN.add_venture(
-                s, val("nv_n", ""), kind=val("nv_k"), role=val("nv_r", ""), parent_id=val("nv_p")), "Venture added"))
+                s, val("nv_n", ""), kind=val("nv_k"), role=val("nv_r", ""), parent_id=val("nv_p"),
+                workspace=None if ws in WSE.SEE_ALL else ws), "Venture added"))
     with tabs[5]:
         st.caption("Adds new ventures and pain points; updates role and approval settings on existing ventures; never deletes.")
         up = st.file_uploader("Ventures file (.yaml)", type=["yaml", "yml", "txt"], key="vn_up")
@@ -4335,138 +4427,332 @@ def page_planner() -> None:
 
 
 # ------------------------------------------------------------------ pages
+def tier_tiles(board: dict) -> None:
+    """The four tiers as tiles: the visual of what matters, at a glance."""
+    colors = {"critical": "#f6d5d1", "high": "#f8e3c8", "moderate": "#f5efc8", "low": "#ecebe6"}
+    cols = st.columns(4)
+    for col, tier in zip(cols, TR.TIERS):
+        col.markdown(f"<div style='text-align:center;border-radius:12px;padding:10px 4px;background:{colors[tier]}'>"
+                     f"<div style='font-size:13px'>{TR.LABEL[tier]}</div>"
+                     f"<div style='font-size:28px;font-weight:700'>{len(board[tier])}</div></div>", unsafe_allow_html=True)
+
+
+def tier_board(items: list, prefix: str, *, show_ws: bool = False, open_tiers=("critical", "high"),
+               counts_only=()) -> None:
+    """items: (task, gate, overdue). Critical and High are open; the rest stay folded so they don't pull at you."""
+    meta = {t.id: (g, o) for t, g, o in items}
+    board = FA.board(s, [t for t, _, _ in items], day)
+    tier_tiles(board)
+    for tier in TR.TIERS:
+        rows = board[tier]
+        if tier in counts_only:
+            if rows:
+                by = {}
+                for t_, _ in rows:
+                    by[FA.of_task(t_)] = by.get(FA.of_task(t_), 0) + 1
+                st.caption(f"{TR.LABEL[tier]} · {len(rows)} - " + " · ".join(f"{FA.label(s, w)} {n}" for w, n in by.items())
+                           + " - open the workspace to see them")
+            continue
+        if tier in open_tiers:
+            st.markdown(f"#### {TR.LABEL[tier]} · {len(rows)}")
+            if not rows:
+                st.caption("Clear." if tier == "critical" else "Nothing here.")
+            for t_, r in rows:
+                g, o = meta[t_.id]
+                task_card(t_, g, o, prefix=f"{prefix}{tier}-", tiered=r, show_ws=show_ws)
+        elif rows:
+            with st.expander(f"{TR.LABEL[tier]} · {len(rows)}"):
+                for t_, r in rows:
+                    g, o = meta[t_.id]
+                    task_card(t_, g, o, prefix=f"{prefix}{tier}-", tiered=r, show_ws=show_ws)
+
+
+def _queue_items(plan, scope=None) -> list:
+    out = []
+    for prio in (1, 2, 3):
+        for p in plan.queue[prio]:
+            if scope is None or scope(p.task):
+                out.append((p.task, p.gate, p.overdue))
+    return out
+
+
+def critical_elsewhere(plan, here: str) -> None:
+    """The only thing from other workspaces allowed on this page: Critical items, as one line."""
+    items = [t for t, _, _ in _queue_items(plan, lambda t: FA.of_task(t) != here)]
+    crit = FA.board(s, items, day)["critical"]
+    if crit:
+        c = st.columns([5, 1])
+        c[0].error(f"🔴 Critical elsewhere: " + " · ".join(f"{t.title} ({FA.label(s, FA.of_task(t))})" for t, _ in crit[:3])
+                   + (f" +{len(crit) - 3} more" if len(crit) > 3 else ""))
+        c[1].button("☀️ Today", key=f"ce_{here}", on_click=go_to, args=(WSE.HOME, "Today"), use_container_width=True)
+
+
 def page_today() -> None:
+    """Triage only: the one task, Critical and High from every workspace, and the day's schedule. Everything else
+    lives in its workspace."""
     plan = plan_day(s, day)
     s.commit()
-    review = review_day(s, day)
     st.title(f"{day:%A, %B %d}")
     principle_of_the_day()
     focus_card()
-    parking_capture()
-    quick_decision("today")
-    if day.weekday() == K.settings(s)["payday"]:
-        st.info("💵 **Payday.** Cover the necessities, move the Vault share, then leave it alone - Money → 🔑 Keep. "
-                "Then the 10-minute money meeting.", icon="🏦")
-    _dd = DL.summarize(DL.between(s, day, day))
-    if _dd.total:
-        st.caption(f"🧠 Today: {_dd.toward} ⬆️ · {_dd.away} ⬇️ · {_dd.neutral} ➖" + (f" · alignment {round(_dd.alignment * 100)}%"
-                   if _dd.alignment is not None else "") + " - Decisions page")
-    c = st.columns(4)
-    c[0].metric("P1 open", len(plan.queue[1]))
-    c[1].metric("Done today", len(review.completed))
-    c[2].metric("Overdue", len(plan.overdue))
-    c[3].metric("Capacity (P1+P2)", f"{plan.committed_minutes}/{plan.capacity_minutes} min",
-                delta="over" if plan.overcommitted else None, delta_color="inverse")
-    plan_ahead()
+    if K.is_payday(s, day):
+        st.info("💵 **Payday.** Cover the necessities, move the Vault share, then leave it alone - 💵 Money workspace → "
+                "Money → 🔑 Keep. Then the 10-minute money meeting.", icon="🏦")
+        st.button("Open payday autopilot", key="td_pay", on_click=go_to, args=("money", "Money"))
+    due = W.review_due(s, day)
+    if due:
+        st.info(f"🗓️ End of the week - time for your weekly review (week of {due:%b} {due.day}).", icon="🔥")
+        st.button("Start weekly review", key="td_wr", on_click=go_weekly_review, args=(due,))
+    for w in plan.warnings:
+        st.warning(w, icon="⚠️")
     tier1 = [(e, t_) for e, t_ in F.actions(s) if t_ is not None and t_.status in OPEN_STATES
              and (e.extra or {}).get("tier", 1) == 1 and e.day and e.day <= day + dt.timedelta(days=1)]
     if tier1:
         with st.container(border=True):
             st.markdown(f"#### 👨‍👦 Tier 1 - Family first ({len(tier1)})")
-            st.caption("Above the jet skis, purchases and other projects this week. Details: Family page.")
+            st.caption("Above the jet skis, purchases and other projects this week. Details: Family workspace.")
             for e, t_ in tier1:
                 task_card(t_, overdue=bool(t_.due_date and t_.due_date < day), prefix="fam-")
-    _mr = MS.report(s, day)
-    if _mr:
-        _due = MS.check_in_due(s, day)
-        _lead = " · ".join(f"{k} {v}" for k, v in list(_mr.this_week.items())[:3])
-        st.info(f"🏆 **{M.fmt(_mr.pace.actual)}** earned in {_mr.config['year']} · {MS.STATUS_TEXT[_mr.pace.status]} · "
-                f"streak {_mr.streak} wk" + (f" · ✍️ check-in due (week of {_due:%b %d})" if _due else "") +
-                " - Mission page", icon="🎯")
-    for w in plan.warnings:
-        st.warning(w, icon="⚠️")
-    for f in plan.flags:
-        st.info(f.message, icon="🔍")
-    if plan.protected:
-        st.caption("🛡️ Protected today: " + " · ".join(p.task.title for p in plan.protected))
-    due = W.review_due(s, day)
-    if due:
-        st.info(f"🗓️ End of the week - time for your weekly review (week of {due:%b} {due.day}).", icon="🔥")
-        st.button("Start weekly review", key="td_wr", on_click=go_weekly_review, args=(due,))
-    yesterday_card(plan)
-    outcomes_strip("today")
-    if D.check_due(s, day):
-        st.caption("🌙 Tomorrow isn't planned yet - the evening check is at the bottom of this page.")
-    _m, _low = UNI.review_budget(s, day)
-    _due = len(UNI.due_cards(s, day, _m, _low))
-    if _due:
-        st.caption(f"🧠 {_due} flashcard(s) due · ~{max(1, _due * LRN.SECONDS_PER_CARD // 60)} min - University → Review")
-    _fn = F.next_dates(s, day, 7)
-    if _fn:
-        st.caption("👨‍👦 **Family:** " + " · ".join(f"{d0:%a %b %d} {lab}" for d0, lab in _fn[:3]) + " - Family page")
-    _cr = CP.report(s, day)
-    _cur = next((v for v in _cr.phases if v.phase.start and v.phase.start <= day <= v.phase.end), None)
-    if _cur:
-        st.caption(f"🧭 **Phase {_cur.phase.number} · {_cur.phase.name}:** {M.fmt(_cur.done)} of {M.fmt(_cur.needs)} "
-                   f"funded · {_cur.countdown}" + (f" · next: {_cr.milestones[0][1]} in {(_cr.milestones[0][0] - day).days} days"
-                                                   if _cr.milestones else "") + " - Capital page")
     for _d in DP.due_status(s, day):
-        st.caption(f"💳 **{_d.fund.name}**: " + ("no payment for the last due date - pay the minimum now" if _d.missed
-                   else f"minimum due {'today' if _d.days == 0 else f'in {_d.days} day(s)'}") + " - Money → Debt playbook")
-    if DP.micro_due(s, day) and DP.plan(s).target:
-        _t = DP.plan(s).target
-        st.button(f"☕ Micro-pay {M.fmt(D_(DP.setting(s, 'micro_amount')))} → {_t.name}", key="td_micro",
-                  on_click=act, args=(lambda s: DP.micro_pay(s, day), "Micro-payment logged ☕"))
-    _ag = ST.due(s, day)
-    if _ag:
-        bits = [f"🎬 shoot {len(_ag.shoots)}" if _ag.shoots else "", f"📤 post {len(_ag.posts)}" if _ag.posts else "",
-                f"💬 follow up {len(_ag.follow_ups)} brand(s)" if _ag.follow_ups else ""]
-        st.caption("🎬 **Studio today:** " + " · ".join(b for b in bits if b) + " - Studio page")
-    for r in JB.coming_up(s, day, 7):
-        d = (r.next_step_date - day).days
-        when = "today" if d == 0 else (f"{-d} day(s) overdue" if d < 0 else f"in {d} day(s)")
-        st.caption(f"💼 **{r.next_step or 'Next step'}** {when} · {r.title} @ {r.company} - Jobs page")
+        if _d.missed or _d.days == 0:
+            st.error(f"💳 **{_d.fund.name}**: " + ("no payment for the last due date - pay the minimum now" if _d.missed
+                     else "minimum due today") + " - Money workspace → Money → Debt playbook")
     today_blocks = P.blocks_between(s, day, day)
     if today_blocks:
         st.caption("📅 Schedule: " + " · ".join(f"{P.KINDS.get(b.kind, '•')} {b.time_label} {b.title}"
                                                for b in today_blocks))
-    road = [d for d in C.upcoming_deadlines(s, day) if d.tier != "vision"][:3]
-    if road:
-        st.caption("⏳ Countdown: " + " · ".join(
-            f"{CD_ICON[d.countdown.state]} {d.title} - {d.countdown.label.split(' (')[0]}" for d in road))
-    krs = C.active_key_results(s, day)
-    if krs:
-        with st.expander(f"🎯 Key results this period ({len(krs)})", expanded=True):
-            for kr in krs:
-                kr_row(kr)
+    outcomes_strip("today")
+    st.subheader("What matters today")
+    st.caption("Tiered like third-party risk: by the consequence of missing it. Moderate and Low wait in their "
+               "workspaces - here they're only counted.")
+    tier_board(_queue_items(plan, visible), "td-", show_ws=True, counts_only=("moderate", "low"))
+    if plan.protected:
+        st.caption("🛡️ Protected today: " + " · ".join(p.task.title for p in plan.protected))
+    parking_capture()
+    quick_decision("today")
+    yesterday_card(plan)
+    st.divider()
+    with st.expander("🌙 Evening check - plan tomorrow in 3 questions", expanded=D.check_due(s, day)):
+        daily_check_form()
 
-    for prio in (1, 2, 3):
-        items = [p for p in plan.queue[prio] if visible(p.task)]
-        st.subheader(f":{PRIORITY_COLOR[prio]}[{Priority(prio).label}]  ·  {len(items)}")
-        if not items:
-            st.caption("Clear." if prio == 1 else "Nothing here.")
-        for p in items:
-            task_card(p.task, p.gate, p.overdue, prefix=f"q{prio}-")
 
+def ws_signals(here: str, plan) -> None:
+    """The reminders that used to crowd Today, each shown only in its own workspace."""
+    if here == "money":
+        _cr = CP.report(s, day)
+        _cur = next((v for v in _cr.phases if v.phase.start and v.phase.start <= day <= v.phase.end), None)
+        if _cur:
+            st.caption(f"🧭 **Phase {_cur.phase.number} · {_cur.phase.name}:** {M.fmt(_cur.done)} of {M.fmt(_cur.needs)} "
+                       f"funded · {_cur.countdown}" + (f" · next: {_cr.milestones[0][1]} in {(_cr.milestones[0][0] - day).days} days"
+                                                       if _cr.milestones else "") + " - Capital page")
+        if K.is_payday(s, day):
+            st.info("💵 Payday - Money → 🔑 Keep → Payday autopilot.", icon="🏦")
+        for _d in DP.due_status(s, day):
+            st.caption(f"💳 **{_d.fund.name}**: " + ("no payment for the last due date - pay the minimum now" if _d.missed
+                       else f"minimum due {'today' if _d.days == 0 else f'in {_d.days} day(s)'}") + " - Money → Debt playbook")
+        if DP.micro_due(s, day) and DP.plan(s).target:
+            _t = DP.plan(s).target
+            st.button(f"☕ Micro-pay {M.fmt(D_(DP.setting(s, 'micro_amount')))} → {_t.name}", key="td_micro",
+                      on_click=act, args=(lambda s: DP.micro_pay(s, day), "Micro-payment logged ☕"))
+    if here == "family":
+        _fn = F.next_dates(s, day, 7)
+        if _fn:
+            st.caption("👨‍👦 **Coming up:** " + " · ".join(f"{d0:%a %b %d} {lab}" for d0, lab in _fn[:3]) + " - Family page")
+    if here == "training":
+        _m, _low = UNI.review_budget(s, day)
+        _due = len(UNI.due_cards(s, day, _m, _low))
+        if _due:
+            st.caption(f"🧠 {_due} flashcard(s) due · ~{max(1, _due * LRN.SECONDS_PER_CARD // 60)} min - University → Review")
+        for r in JB.coming_up(s, day, 7):
+            d = (r.next_step_date - day).days
+            when = "today" if d == 0 else (f"{-d} day(s) overdue" if d < 0 else f"in {d} day(s)")
+            st.caption(f"💼 **{r.next_step or 'Next step'}** {when} · {r.title} @ {r.company} - Jobs page")
+    if here == "biz_a":
+        _ag = ST.due(s, day)
+        if _ag:
+            bits = [f"🎬 shoot {len(_ag.shoots)}" if _ag.shoots else "", f"📤 post {len(_ag.posts)}" if _ag.posts else "",
+                    f"💬 follow up {len(_ag.follow_ups)} brand(s)" if _ag.follow_ups else ""]
+            st.caption("🎬 **Studio today:** " + " · ".join(b for b in bits if b) + " - Studio page")
+    if here == "biz_b":
+        _cr = CP.report(s, day)
+        if _cr.milestones:
+            st.caption(f"🧭 Next capital milestone: {_cr.milestones[0][1]} in {(_cr.milestones[0][0] - day).days} days"
+                       " - Capital page")
+    if here in ("work", "biz_a", "biz_b"):
+        for v in FA.ventures_in(s, here):
+            n = LS.counts(s, v.id)
+            st.caption(f"🏗️ **{v.name}**" + (f" · {v.role}" if v.role else "") + " · lessons logged: "
+                       + (" · ".join(f"{LS.KINDS[k][0]} {c}" for k, c in n.items()) or "none yet - Lessons page"))
+        if here == "work":
+            st.caption("🔒 Confidential work stays out of LIFE OS: patterns, counts and your own observations only - "
+                       "no client names, vendor names, data or documents.")
+    if here == WSE.LIFE:
+        _dd = DL.summarize(DL.between(s, day, day))
+        if _dd.total:
+            st.caption(f"🧠 Today: {_dd.toward} ⬆️ · {_dd.away} ⬇️ · {_dd.neutral} ➖" + (f" · alignment {round(_dd.alignment * 100)}%"
+                       if _dd.alignment is not None else "") + " - Decisions page")
+        _mr = MS.report(s, day)
+        if _mr:
+            _due = MS.check_in_due(s, day)
+            st.info(f"🏆 **{M.fmt(_mr.pace.actual)}** earned in {_mr.config['year']} · {MS.STATUS_TEXT[_mr.pace.status]} · "
+                    f"streak {_mr.streak} wk" + (f" · ✍️ check-in due (week of {_due:%b %d})" if _due else "") +
+                    " - Mission page", icon="🎯")
+        for f in plan.flags:
+            st.info(f.message, icon="🔍")
+        road = [d for d in C.upcoming_deadlines(s, day) if d.tier != "vision"][:3]
+        if road:
+            st.caption("⏳ Countdown: " + " · ".join(
+                f"{CD_ICON[d.countdown.state]} {d.title} - {d.countdown.label.split(' (')[0]}" for d in road))
+        krs = C.active_key_results(s, day)
+        if krs:
+            with st.expander(f"🎯 Key results this period ({len(krs)})"):
+                for kr in krs:
+                    kr_row(kr)
+
+
+def page_home(here: str) -> None:
+    """A workspace's home: only its signals, its tasks by tier, and a quick add that lands here."""
+    plan = plan_day(s, day)
+    s.commit()
+    n = FA.names(s)[here]
+    st.title(f"{n['icon']} {n['name']}")
+    st.caption(WSE.WORKSPACES[here].blurb)
+    critical_elsewhere(plan, here)
+    ws_signals(here, plan)
+    if here == WSE.LIFE:
+        tier_quality()
+    with st.expander("➕ Add a task here"):
+        c = st.columns([3, 1, 2, 1.5])
+        c[0].text_input("Task", key=f"qa_t_{here}", placeholder="What needs doing?")
+        c[1].radio("Priority", [1, 2, 3], index=1, key=f"qa_p_{here}", horizontal=True, format_func=lambda p: f"P{p}")
+        cons = [None] + list(TR.CONSEQUENCES)
+        c[2].selectbox("If it's missed", cons, key=f"qa_c_{here}", format_func=lambda x: "Not sure yet" if x is None
+                       else TR.CONSEQUENCES[x][1])
+        c[3].date_input("Due", value=None, key=f"qa_d_{here}")
+        st.button("Add", key=f"qa_b_{here}", type="primary", on_click=act, args=(lambda s: FA.add_task(
+            s, here, title=val(f"qa_t_{here}", ""), priority=val(f"qa_p_{here}", 2), consequence=val(f"qa_c_{here}"),
+            due_date=val(f"qa_d_{here}")), f"Added to {n['name']}"))
+    mine = (lambda t: FA.of_task(t) == here) if here != WSE.LIFE else (lambda t: FA.of_task(t) in (WSE.LIFE, None))
+    tier_board(_queue_items(plan, mine), f"h{here}-", open_tiers=("critical", "high", "moderate"))
     left, right = st.columns(2)
     with left:
+        stuck = [t for t in plan.blocked + plan.waiting if mine(t)]
         st.subheader("Blocked & waiting")
-        stuck = [t for t in plan.blocked + plan.waiting if visible(t)]
         if not stuck:
             st.caption("Nothing stuck.")
         for t in stuck:
             fu = f" · follow up {t.follow_up_date:%b %d}" if t.follow_up_date else ""
             st.markdown(f"- **{t.title}** - {t.status}: _{t.status_reason}_{fu}")
-        for t in plan.blocked + plan.waiting:
-            if visible(t):
-                with st.expander(f"Manage: {t.title}"):
-                    task_card(t, prefix="bw-")
-        if plan.dependency_locked:
-            st.subheader("Waiting on prerequisites")
-            for p in plan.dependency_locked:
-                st.markdown(f"- **{p.task.title}** ← " + ", ".join(f"_{u.title}_" for u in p.unmet))
+            with st.expander(f"Manage: {t.title}"):
+                task_card(t, prefix=f"bw{here}-")
     with right:
         st.subheader("Coming up")
-        if not plan.upcoming:
+        up = [t for t in plan.upcoming if mine(t)]
+        if not up:
             st.caption("Nothing in the next week.")
-        for t in plan.upcoming:
-            if visible(t):
-                st.markdown(f"- {t.effective_date:%a %b %d} · :{PRIORITY_COLOR[t.priority]}[P{t.priority}] "
-                            f"{ICON.get(t.pillar_code, '')} {t.title}")
-        st.caption("Want to get ahead? Open a task in **All tasks** and start it - the priority gate still applies.")
-    st.divider()
-    with st.expander("🌙 Evening check - plan tomorrow in 3 questions", expanded=D.check_due(s, day)):
-        daily_check_form()
+        for t in up:
+            st.markdown(f"- {t.effective_date:%a %b %d} · :{PRIORITY_COLOR[t.priority]}[P{t.priority}] {t.title}")
+    if here == WSE.LIFE:
+        workspace_settings()
+
+
+def tier_quality() -> None:
+    """2LoD on yourself: is the tiering evidence-based, and does it agree with the priorities?"""
+    q = FA.quality(s, day)
+    unsorted = [t for t in FA.open_tasks(s) if FA.of_task(t) is None]
+    with st.container(border=True):
+        st.markdown("#### ⚖️ Tier check")
+        c = st.columns(4)
+        c[0].metric("Open tasks", q.total)
+        c[1].metric("Consequence set", "-" if q.coverage is None else f"{round(q.coverage * 100)}%",
+                    help="Tiers based on a real consequence, not just the priority you typed.")
+        c[2].metric("Tier ≠ priority", q.mismatches, help="Critical/High at P3, or Low at P1: one of them is wrong.")
+        c[3].metric("Overrides", q.overrides, help="Each one has a written reason on the task's history.")
+        if unsorted:
+            st.warning(f"{len(unsorted)} business task(s) have no workspace yet - pick one so they stop floating:")
+            for t in unsorted[:10]:
+                cc = st.columns([4, 2, 1])
+                cc[0].markdown(f"- {t.title}")
+                opts = [w for w in WSE.ORDER if w != WSE.HOME]
+                cc[1].selectbox("Workspace", opts, key=f"us{t.id}", label_visibility="collapsed",
+                                format_func=lambda w: FA.label(s, w))
+                cc[2].button("Move", key=f"usb{t.id}", on_click=act, args=(
+                    lambda s, i=t.id: FA.move_task(s, i, val(f"us{i}")), "Moved"))
+        bad = [(t, r) for t in FA.open_tasks(s) for r in [FA.tier_of(s, t, day)] if r.mismatch]
+        for t, r in bad[:5]:
+            st.caption(f"⚖️ **{t.title}** - {r.mismatch}")
+
+
+def workspace_settings() -> None:
+    with st.expander("⚙️ Workspaces - names and private files"):
+        st.caption("Name your workspaces (e.g. your employer and your businesses). Names live in your database, never "
+                   "in Git.")
+        for w in WSE.ORDER:
+            if w == WSE.HOME:
+                continue
+            c = st.columns([1, 3, 1])
+            c[0].text_input("Icon", value=_WS_NAMES[w]["icon"], key=f"wn_i_{w}")
+            c[1].text_input(f"Name ({w})", value=_WS_NAMES[w]["name"], key=f"wn_n_{w}")
+            c[2].button("Save", key=f"wn_b_{w}", on_click=act, args=(
+                lambda s, w_=w: FA.rename(s, w_, name=val(f"wn_n_{w_}"), icon=val(f"wn_i_{w_}")), "Renamed"))
+        up = st.file_uploader("Import a private workspaces / lessons file (.yaml)", type=["yaml", "yml", "txt"],
+                              key="wn_up")
+        if up is not None:
+            text = up.getvalue().decode("utf-8", errors="replace")
+            st.button(f"Import {up.name}", key="wn_imp", type="primary", on_click=act, args=(
+                lambda s, t_=text: (FA.import_text(s, t_), LS.import_text(s, t_, day) if "engagement" in t_ else None),
+                "Imported"))
+
+
+def page_lessons() -> None:
+    st.title("📓 Lessons learned")
+    st.caption("Pain points, what worked, observations of your own work, lessons and skills - per engagement, kept "
+               "after it ends. Carry-forward ones become your playbook. Patterns and your own observations only: no "
+               "client names, data or documents.")
+    scoped = ws not in WSE.SEE_ALL
+    from lifeos.models import Venture as _V
+    vs = FA.ventures_in(s, ws, include_closed=True) if scoped else list(s.scalars(select(_V).order_by(_V.name)))
+    if not vs:
+        st.info("No engagement here yet. Add one on the Ventures page (🏢 Ventures tab) and link it to this workspace.")
+        return
+    ids = [v.id for v in vs]
+    vid = st.selectbox("Engagement", ids, key=f"ls_v_{ws}", format_func=lambda i: next(
+        (f"{v.name}" + (f" · {v.role}" if v.role else "") + ("" if v.active else f" · closed {v.closed_on:%b %Y}"
+         if v.closed_on else " · closed")) for v in vs if v.id == i))
+    v = next(x for x in vs if x.id == vid)
+    if not v.active and v.closeout:
+        st.info(f"**Closeout:** {v.closeout}", icon="🏁")
+    with st.expander("➕ Log one", expanded=v.active):
+        c = st.columns([1.4, 4, 1.2])
+        c[0].selectbox("Kind", list(LS.KINDS), key="ls_k", format_func=lambda k: f"{LS.KINDS[k][0]} {LS.KINDS[k][1]}")
+        c[1].text_input("What happened / what you noticed", key="ls_t")
+        c[2].checkbox("Carry forward", key="ls_cf", help="Part of your playbook for the next engagement.")
+        st.button("Log it", key="ls_go", type="primary", on_click=act, args=(lambda s: LS.add(
+            s, vid, val("ls_k"), val("ls_t", ""), day, carry_forward=val("ls_cf", False)), "Logged"))
+    rows = LS.lessons(s, vid)
+    for kind, (icon, name) in LS.KINDS.items():
+        mine = [r for r in rows if r.kind == kind]
+        if mine:
+            st.markdown(f"**{icon} {name}** ({len(mine)})")
+            for r in mine:
+                c = st.columns([8, 1.5])
+                c[0].markdown(f"- {r.text}  :gray[{r.day:%b %d, %Y}]")
+                c[1].button("★ Playbook" if not r.carry_forward else "☆ Remove", key=f"lscf{r.id}", on_click=act,
+                            args=(lambda s, i=r.id, cf=r.carry_forward: LS.set_carry_forward(s, i, not cf),
+                                  "Playbook updated"))
+    if not rows:
+        st.caption("Nothing logged yet.")
+    if v.active:
+        with st.expander("🏁 Close this engagement"):
+            st.caption("It leaves your workspaces, its open improvements are deferred, its lessons stay here.")
+            st.text_area("Closeout: why it ended and what you're taking with you", key="ls_close")
+            st.button(f"Close {v.name}", key="ls_close_b", on_click=act, args=(
+                lambda s: LS.close_engagement(s, vid, day, val("ls_close", "")), f"{v.name} closed - lessons kept"))
+    pb = LS.playbook(s)
+    if pb:
+        st.subheader("🧭 Playbook - carried forward")
+        for r, src in pb:
+            st.markdown(f"- {LS.KINDS[r.kind][0]} {r.text}  :gray[from {src.name if src else '?'}]")
 
 
 def _kr_options() -> list[str | None]:
@@ -5156,6 +5442,10 @@ def page_review() -> None:
         lambda s: save_review(s, day, val("rv_note", "")), "Review saved"))
 
 
-{"Today": page_today, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Ventures": page_ventures, "Principles": page_principles, "Money": page_money, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
- "Review": page_review}[page]()
+ROUTES = {"Today": page_today, "Lessons": page_lessons, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Ventures": page_ventures, "Principles": page_principles, "Money": page_money, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
+ "Review": page_review}
+if page == "Home":
+    page_home(ws)
+else:
+    ROUTES[page]()
 s.close()

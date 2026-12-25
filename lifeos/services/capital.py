@@ -67,11 +67,12 @@ def set_booking_assumptions(s: Session, avg_booking=None, margin_pct=None, tax_p
 
 # ---------------------------------------------------------------- income
 def add_source(s: Session, *, name: str, kind: str, first_date: dt.date, take_home_pct=80, rate=None, hours_first=None,
-               hours=None, end_date: dt.date | None = None, amount=None) -> IncomeSource:
+               hours=None, end_date: dt.date | None = None, amount=None, pay_days=None) -> IncomeSource:
     if not (name or "").strip():
         raise ValidationError("Name the income source.")
-    if kind not in ("weekly", "one_time"):
-        raise ValidationError("Kind is weekly or one_time.")
+    if kind not in ("weekly", "semimonthly", "one_time"):
+        raise ValidationError("Kind is weekly, semimonthly or one_time.")
+    days = _pay_days(pay_days) if kind == "semimonthly" else ""
     pct = Decimal(str(take_home_pct))
     if not 0 < pct <= 100:
         raise ValidationError("Take-home is a percent of gross, 1-100.")
@@ -79,15 +80,31 @@ def add_source(s: Session, *, name: str, kind: str, first_date: dt.date, take_ho
         raise ValidationError("A weekly paycheck needs an hourly rate and hours.")
     if kind == "one_time" and amount in (None, ""):
         raise ValidationError("A one-time payment needs its gross amount.")
+    if kind == "semimonthly" and amount in (None, ""):
+        raise ValidationError("A twice-a-month paycheck needs its gross amount per paycheck (salary / 24).")
     if end_date and end_date < first_date:
         raise ValidationError("The last payday is before the first.")
     src = IncomeSource(name=name.strip()[:120], kind=kind, first_date=first_date, take_home_pct=pct, rate=_d(rate),
                        hours_first=None if hours_first in (None, "") else Decimal(str(hours_first)),
-                       hours=None if hours in (None, "") else Decimal(str(hours)), end_date=end_date, amount=_d(amount))
+                       hours=None if hours in (None, "") else Decimal(str(hours)), end_date=end_date, amount=_d(amount),
+                       pay_days=days)
     s.add(src)
     s.flush()
     _log(s, f"income:{src.id}", "source_added", to=src.name)
     return src
+
+
+def _pay_days(v) -> str:
+    raw = v if v not in (None, "") else [1, 15]
+    if isinstance(raw, str):
+        raw = [x for x in raw.replace("&", ",").split(",") if x.strip()]
+    try:
+        days = sorted({int(str(x).strip().rstrip("stndrdth")) for x in raw})
+    except ValueError:
+        raise ValidationError("Pay days are days of the month, e.g. 1, 15.")
+    if len(days) != 2 or any(not 1 <= d <= 31 for d in days):
+        raise ValidationError("Twice a month means two days of the month, e.g. 1 and 15.")
+    return ",".join(map(str, days))
 
 
 def sources(s: Session, active_only: bool = True) -> list[IncomeSource]:
@@ -105,7 +122,8 @@ def set_source_active(s: Session, source_id: int, active: bool) -> None:
 
 def _engine_sources(s: Session) -> list[E.Source]:
     return [E.Source(x.id, x.name, x.kind, x.first_date, x.take_home_pct, x.rate, x.hours_first, x.hours,
-                     x.end_date, x.amount) for x in sources(s)]
+                     x.end_date, x.amount, tuple(int(d) for d in x.pay_days.split(",")) if x.pay_days else (1, 15))
+            for x in sources(s)]
 
 
 def log_income(s: Session, amount, day: dt.date, today: dt.date, source_id: int | None = None, note: str = "") -> IncomeEntry:
@@ -429,7 +447,8 @@ def import_plan_text(s: Session, text: str, today: dt.date) -> dict:
     for src in data.get("income", []):
         add_source(s, name=src["name"], kind=src["kind"], first_date=src["first_date"],
                    take_home_pct=src.get("take_home_pct", 80), rate=src.get("rate"), hours_first=src.get("hours_first"),
-                   hours=src.get("hours"), end_date=src.get("end_date"), amount=src.get("amount"))
+                   hours=src.get("hours"), end_date=src.get("end_date"), amount=src.get("amount"),
+                   pay_days=src.get("pay_days"))
     by_name = {f.name.lower(): f.id for sp in M.SPACES for f in M.funds_in(s, sp)}
     n_items = 0
     for ph in data["phases"]:
