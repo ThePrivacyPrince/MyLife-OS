@@ -59,6 +59,11 @@ tasks:                              # dated checklist items
     due: 2027-03-31
     key_result: kr1                 # optional link up the chain
     notes: Optional
+    estimated_minutes: 45           # optional
+    key: step1                      # optional, so later tasks can wait on this one
+    after: [step1]                  # optional: waits on tasks listed above it (by key)
+    consequence: major              # optional: severe | major | minor | none - sets the tier
+    workspace: money                # optional: which workspace it lives in
 ```
 
 ### Key result types

@@ -217,3 +217,19 @@ def test_wb17_reexport_keeps_event_ids_stable(s):
     WB.approve(s, p2.id, MON)
     second = WB.export_ics(s, p2.id)
     assert uid in second and f"SEQUENCE:{p2.id}" in second
+
+
+def test_wb18_plan_import_sets_consequence_workspace_and_order(s):
+    from lifeos.models import Task, TaskDependency
+    from lifeos.services.plan_import import import_plan
+    import_plan(s, {"plan": "Taxes", "tasks": [
+        {"title": "Pull transcripts", "pillar": "FIN", "key": "pull", "consequence": "major", "workspace": "money"},
+        {"title": "File the return", "pillar": "FIN", "after": "pull", "consequence": "severe"},
+    ]}, MON)
+    a = s.scalar(select(Task).where(Task.title == "Pull transcripts"))
+    b = s.scalar(select(Task).where(Task.title == "File the return"))
+    assert a.consequence == "major" and b.consequence == "severe"
+    assert FA.of_task(a) == "money"
+    assert s.scalar(select(TaskDependency).where(TaskDependency.task_id == b.id)).depends_on_id == a.id
+    with pytest.raises(ValidationError, match="after"):
+        import_plan(s, {"plan": "Bad", "tasks": [{"title": "Orphan task", "after": "nope"}]}, MON)

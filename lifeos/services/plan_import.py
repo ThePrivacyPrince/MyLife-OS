@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from lifeos.errors import ValidationError
 from lifeos.models import Goal, PlanEvent
 from lifeos.services import cascade as C
-from lifeos.services.tasks import create_task
+from lifeos.services.tasks import add_dependency, create_task
 
 
 def _req(d: dict, key: str, where: str) -> Any:
@@ -106,17 +106,32 @@ def import_plan(s: Session, data: dict, today: dt.date) -> dict:
             summary["key_results"] += 1
 
     # Tasks (checklist items with dates)
+    task_keys: dict[str, int] = {}
     for i, t in enumerate(data.get("tasks", []), 1):
         where = f"task #{i}"
         krk = t.get("key_result")
         if krk and krk not in kr_codes:
             raise ValidationError(f"{where}: key result '{krk}' isn't defined in this plan.")
-        create_task(s, title=_req(t, "title", where), pillar=t.get("pillar", "BUS"), priority=t.get("priority", 2),
-                    description=t.get("notes", ""),
-                    scheduled_date=_date(t["scheduled"], where) if t.get("scheduled") else None,
-                    due_date=_date(t["due"], where) if t.get("due") else None,
-                    estimated_minutes=t.get("estimated_minutes"),
-                    key_result_code=kr_codes.get(krk) if krk else None)
+        task = create_task(s, title=_req(t, "title", where), pillar=t.get("pillar", "BUS"),
+                           priority=t.get("priority", 2), description=t.get("notes", ""),
+                           scheduled_date=_date(t["scheduled"], where) if t.get("scheduled") else None,
+                           due_date=_date(t["due"], where) if t.get("due") else None,
+                           estimated_minutes=t.get("estimated_minutes"),
+                           key_result_code=kr_codes.get(krk) if krk else None)
+        # optional: how much missing it hurts (sets the tier), where it lives, and what it waits on - each audited
+        from lifeos.services import focus_areas as FA
+        if t.get("workspace"):
+            FA.move_task(s, task.id, str(t["workspace"]))
+        if t.get("consequence"):
+            FA.set_consequence(s, task.id, str(t["consequence"]))
+        if t.get("key"):
+            if t["key"] in task_keys:
+                raise ValidationError(f"{where}: key '{t['key']}' is used twice.")
+            task_keys[t["key"]] = task.id
+        for dep in ([t["after"]] if isinstance(t.get("after"), str) else (t.get("after") or [])):
+            if dep not in task_keys:
+                raise ValidationError(f"{where}: 'after: {dep}' must name a task key listed above it.")
+            add_dependency(s, task.id, task_keys[dep])
         summary["tasks"] += 1
 
     C._plan_log(s, "plan", name, "imported", to=str(summary), reason=reason)
