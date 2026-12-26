@@ -153,3 +153,67 @@ def test_wb11_no_paydays_before_the_first_paycheck(s):
         K.configure(s, pay_start="next month")
     K.configure(s, pay_start=None)
     assert K.pay_start(s) is None
+
+
+# ---------------------------------------------------------------- review fixes
+def test_wb12_next_week_leaves_this_weeks_work_alone(s):
+    sun = MON - dt.timedelta(days=1)
+    today_task = _task(s, "Laundry", scheduled_date=sun, estimated_minutes=30)
+    due_this_week = _task(s, "Return the library books", due_date=sun, estimated_minutes=15)
+    later = _task(s, "Unscheduled errand", estimated_minutes=20)
+    plan = WB.build_week(s, MON, sun)              # built on Sunday for the coming week
+    ids = {r.task_id for r in WB.items(s, plan.id)}
+    assert today_task.id not in ids and due_this_week.id not in ids and later.id in ids
+
+
+def test_wb13_stale_proposal_asks_for_a_rebuild(s):
+    _task(s, "Call the bank", estimated_minutes=30, priority=1)
+    plan = WB.build_week(s, MON, MON)
+    wed = MON + dt.timedelta(days=2)
+    assert WB.is_stale(s, plan, wed)
+    with pytest.raises(ValidationError, match="rebuild"):
+        WB.approve(s, plan.id, wed)
+    fresh = WB.build_week(s, MON, wed)
+    assert fresh.first_day == wed and not WB.is_stale(s, fresh, wed)
+    WB.approve(s, fresh.id, wed)
+
+
+def test_wb14_any_task_that_cant_fit_before_due_is_a_decision():
+    tue = MON + dt.timedelta(days=1)
+    p = E.build([item(1, "moderate", due=tue)], [day(MON, budget=0), day(tue, budget=0),
+                                                 day(tue + dt.timedelta(days=1))], MON)
+    assert not p.placements and p.deferred[0].decision
+
+
+def test_wb15_your_chosen_day_is_kept_when_it_fits():
+    thu = MON + dt.timedelta(days=3)
+    days = [day(MON + dt.timedelta(days=i)) for i in range(7)]
+    p = E.build([E.Item(1, "DMV", "high", 60, True, preferred=thu)], days, MON)
+    assert p.placements[0].day == thu and "kept on the day you chose" in p.placements[0].reason
+    days[3] = day(thu, budget=0)
+    p = E.build([E.Item(1, "DMV", "high", 60, True, preferred=thu)], days, MON)
+    assert p.placements[0].day == MON and "moved from Thu" in p.placements[0].reason
+
+
+def test_wb16_replan_only_touches_slipped_and_this_weeks_work(s):
+    slip = _task(s, "Send the vendor list", scheduled_date=MON, estimated_minutes=30)
+    loose = _task(s, "Unscheduled idea", estimated_minutes=30)
+    nxt = _task(s, "Film drill clips", scheduled_date=MON + dt.timedelta(days=7), estimated_minutes=30)
+    K.configure(s, pay_days=[5])                  # Tue Jan 5 is a payday
+    plan = WB.build_replan(s, MON + dt.timedelta(days=1))
+    rows = WB.items(s, plan.id)
+    ids = {r.task_id for r in rows}
+    assert slip.id in ids and loose.id not in ids and nxt.id not in ids
+    assert not any(r.kind == "money" for r in rows)
+
+
+def test_wb17_reexport_keeps_event_ids_stable(s):
+    a = _task(s, "Pick up the dry cleaning", estimated_minutes=30)
+    p1 = WB.build_week(s, MON, MON)
+    WB.approve(s, p1.id, MON)
+    uid = f"UID:lifeos-task-{a.id}-{MON:%Y%m%d}@lifeos.local"
+    assert uid in WB.export_ics(s, p1.id)
+    p2 = WB.build_week(s, MON, MON)
+    WB.approve(s, p2.id, MON)
+    second = WB.export_ics(s, p2.id)
+    assert uid in second and f"SEQUENCE:{p2.id}" in second

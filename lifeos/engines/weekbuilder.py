@@ -8,8 +8,9 @@ Rules (deterministic; every placement and every deferral writes its reason):
   3. Each day has a personal budget (the Planner's realistic minutes) and is never filled past it. Work-workspace
      tasks go inside the day's work blocks; on a day with no work block they use personal time.
   4. A recovery day takes Critical work only.
-  5. What doesn't fit is deferred to next week with the reason - or, for a Critical/High task that can't fit before
-     its due date, flagged as a decision you have to make. Nothing is silently dropped.
+  5. What doesn't fit is deferred to next week with the reason - or, for any task that can't fit before its due
+     date, flagged as a decision you have to make (never pushed past it). Nothing is silently dropped.
+  A task you already put on a day is tried on that day first.
   6. Each day's ONE task is its highest-tier placement.
   A task with no estimate counts as the default estimate, and says so.
 """
@@ -37,6 +38,7 @@ class Item:
     due: dt.date | None = None
     lane: str = "personal"     # "work" for work-workspace tasks
     outcome: bool = False      # the next step of one of this week's outcomes
+    preferred: dt.date | None = None   # the day you already put it on - tried first
 
 
 @dataclass
@@ -139,6 +141,8 @@ def build(items: list[Item], days: list[Day], today: dt.date) -> Proposal:
         rank = _rank(it)
         tier_word = "outcome" if rank == RANK["outcome"] and it.tier != "critical" else it.tier
         allowed = [d for d in days if it.due is None or d.day <= it.due or it.due < days[0].day]
+        if it.preferred is not None:
+            allowed.sort(key=lambda d: d.day != it.preferred)   # your chosen day first, then earliest
         overdue = it.due is not None and it.due < days[0].day
         placed = False
         for d in allowed:
@@ -154,6 +158,9 @@ def build(items: list[Item], days: list[Day], today: dt.date) -> Proposal:
             if not use_work:
                 budget[d.day] -= it.minutes
             why = [LABEL[tier_word]]
+            if it.preferred is not None:
+                why.append("kept on the day you chose" if d.day == it.preferred
+                           else f"moved from {it.preferred:%a} - no room left that day")
             if overdue:
                 why.append(f"overdue since {it.due:%a %b %d} - earliest open time")
             elif it.due:
@@ -168,7 +175,7 @@ def build(items: list[Item], days: list[Day], today: dt.date) -> Proposal:
             break
         if placed:
             continue
-        if it.tier in ("critical", "high") and it.due is not None and it.due <= days[-1].day:
+        if it.due is not None and it.due <= days[-1].day:
             p.deferred.append(Deferred(it.key, it.title, tier_word,
                                        f"{LABEL[tier_word]} due {it.due:%a %b %d}, but no day before then has "
                                        f"{it.minutes} min free - decide what gives (move something, shrink it, "

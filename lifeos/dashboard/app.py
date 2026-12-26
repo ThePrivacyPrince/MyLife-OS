@@ -2123,7 +2123,10 @@ def planner_build_week() -> None:
         with st.expander(f"⏭️ Next week ({len(pushed)}) - no room after higher tiers"):
             for r in pushed:
                 st.markdown(f"- {r.title} - :gray[{r.reason}]")
-    if plan.status == "proposed":
+    if plan.status == "proposed" and WB.is_stale(s, plan, day):
+        st.warning(f"This proposal is from {plan.created_on:%a %b %d} and has work on days that have passed - "
+                   "click **Rebuild the proposal** so it starts from today.", icon="⏳")
+    elif plan.status == "proposed":
         st.button("✅ Approve this week", key="wb_ok", type="primary", on_click=act, args=(
             lambda s, i=plan.id: WB.approve(s, i, day), "Approved - your week is planned"))
     elif plan.status == "approved":

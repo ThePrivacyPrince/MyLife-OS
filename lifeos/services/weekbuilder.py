@@ -69,18 +69,34 @@ def _days(s: Session, first: dt.date, last: dt.date) -> list[E.Day]:
     return out
 
 
-def _items(s: Session, today: dt.date, task_ids: set[int] | None = None) -> list[E.Item]:
+def _items(s: Session, today: dt.date, first: dt.date, last: dt.date, *, replan: bool = False) -> list[E.Item]:
+    """The tasks this window should place.
+    - A future week leaves alone anything scheduled or due before it starts: that belongs to the current week.
+    - A re-plan takes only the slipped tasks and the ones already on a day in the rest of this week - work
+      you've left unscheduled or put on a later week isn't pulled back in."""
     cfg = get_settings().planning
     q = select(Task).where(Task.kind == TaskKind.ONE_TIME, Task.status.in_([str(x) for x in PLANNABLE]))
-    tasks = [t for t in s.scalars(q) if task_ids is None or t.id in task_ids]
+    tasks = []
+    for t in s.scalars(q):
+        sd = t.scheduled_date
+        if replan:
+            if sd is not None and sd <= last:
+                tasks.append(t)
+            continue
+        if first > today and ((sd is not None and sd < first) or (t.due_date is not None and t.due_date < first)):
+            continue
+        if sd is not None and sd > last:
+            continue                      # already on a later week
+        tasks.append(t)
     week = week_start(today)
     outcome_ids = {o.next_task_id for o in s.scalars(select(WeeklyOutcome).where(WeeklyOutcome.next_task_id.is_not(None)))
                    if o.week_start >= week and o.status in ("open", "waiting")}
     out = []
     for t, r in [(t, r) for rows in FA.board(s, tasks, today).values() for t, r in rows]:
         est = t.estimated_minutes
+        pref = t.scheduled_date if t.scheduled_date is not None and first <= t.scheduled_date <= last else None
         out.append(E.Item(t.id, t.title, r.tier, est or cfg.default_task_estimate_minutes, est is not None,
-                          t.due_date, E.WORK if FA.of_task(t) == "work" else "personal", t.id in outcome_ids))
+                          t.due_date, E.WORK if FA.of_task(t) == "work" else "personal", t.id in outcome_ids, pref))
     return out
 
 
@@ -109,7 +125,7 @@ def build_week(s: Session, start: dt.date, today: dt.date) -> WeekPlan:
     last = wk + dt.timedelta(days=6)
     if first > last:
         raise ValidationError("That week is over - build next week instead.")
-    return _save(s, first, "week", E.build(_items(s, today), _days(s, first, last), today), today)
+    return _save(s, first, "week", E.build(_items(s, today, first, last), _days(s, first, last), today), today)
 
 
 def slipped(s: Session, today: dt.date) -> list[Task]:
@@ -128,11 +144,15 @@ def replan_due(s: Session, today: dt.date) -> bool:
 
 
 def build_replan(s: Session, today: dt.date) -> WeekPlan:
-    """The rest of this week, re-planned: everything open (so the slipped work competes fairly), from today."""
+    """The rest of this week, re-planned: the slipped work plus what's already on this week's days, from today.
+    Payday money isn't proposed again - it was in the week's plan."""
     if not slipped(s, today):
         raise ValidationError("Nothing slipped - no re-plan needed.")
     last = week_start(today) + dt.timedelta(days=6)
-    prop = E.build(_items(s, today), _days(s, today, last), today)
+    days = _days(s, today, last)
+    for d in days:
+        d.payday = False
+    prop = E.build(_items(s, today, today, last, replan=True), days, today)
     prop.notes.insert(0, f"{len(slipped(s, today))} task(s) slipped - re-planned from {today:%a %b %d}.")
     return _save(s, today, "replan", prop, today)
 
@@ -180,10 +200,19 @@ def edit_item(s: Session, item_id: int, *, day: dt.date | None = ..., included: 
     return it
 
 
+def is_stale(s: Session, plan: WeekPlan, today: dt.date) -> bool:
+    """A proposal with work on a day that has already passed can't be applied as it stands - rebuild it."""
+    return plan.status == "proposed" and any(
+        r.included and r.kind == "task" and r.day is not None and r.day < today for r in items(s, plan.id))
+
+
 def approve(s: Session, plan_id: int, today: dt.date) -> dict:
     plan = get(s, plan_id)
     if plan.status != "proposed":
         raise ValidationError("This plan isn't waiting for approval.")
+    if is_stale(s, plan, today):
+        raise ValidationError(f"This proposal is from {plan.created_on:%a %b %d} and has work on days that have "
+                              "passed - rebuild it so it starts from today.")
     next_week = plan.week_start + dt.timedelta(days=7)
     out = {"planned": 0, "pushed": 0, "focus": 0, "decisions": 0}
     rows = [r for r in items(s, plan_id) if r.included]
@@ -232,7 +261,9 @@ def export_ics(s: Session, plan_id: int) -> str:
             continue
         work = r.lane == E.WORK or (r.task_id is not None and FA.of_task(T.get_task(s, r.task_id)) == "work")
         title = "Work block" if work else r.title
-        lines += ["BEGIN:VEVENT", f"UID:lifeos-week-{plan.id}-{r.id}@lifeos.local", f"DTSTAMP:{stamp}",
+        uid = (f"lifeos-task-{r.task_id}-{plan.week_start:%Y%m%d}" if r.task_id is not None
+               else f"lifeos-money-{r.day:%Y%m%d}")    # stable: a re-plan updates the event instead of adding one
+        lines += ["BEGIN:VEVENT", f"UID:{uid}@lifeos.local", f"SEQUENCE:{plan.id}", f"DTSTAMP:{stamp}",
                   f"SUMMARY:{_ics_text(title)}"]
         if r.start_time is not None:
             a = dt.datetime.combine(r.day, r.start_time, tzinfo=tz).astimezone(dt.timezone.utc)
