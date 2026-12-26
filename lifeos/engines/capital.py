@@ -29,6 +29,16 @@ class Source:
     end_date: dt.date | None = None
     amount: Decimal | None = None   # gross: the one-time payment, or each semimonthly paycheck
     pay_days: tuple[int, ...] = (1, 15)
+    weekend: str = "before"        # semimonthly payday on a weekend: before (Friday) | after (Monday) | on
+
+
+def shift_weekend(d: dt.date, rule: str) -> dt.date:
+    """A payday that lands on a weekend: the Friday before, the Monday after, or that day."""
+    if d.weekday() < 5 or rule == "on":
+        return d
+    if rule == "before":
+        return d - dt.timedelta(days=d.weekday() - 4)
+    return d + dt.timedelta(days=7 - d.weekday())
 
 
 @dataclass(frozen=True)
@@ -55,7 +65,7 @@ def payments(sources: list[Source], lo: dt.date, hi: dt.date) -> list[Payment]:
             while dt.date(y, m, 1) <= last:
                 nxt = dt.date(y + m // 12, m % 12 + 1, 1)
                 for dom in src.pay_days:
-                    d = dt.date(y, m, min(dom, (nxt - dt.timedelta(days=1)).day))
+                    d = shift_weekend(dt.date(y, m, min(dom, (nxt - dt.timedelta(days=1)).day)), src.weekend)
                     if src.first_date <= d <= last and d >= lo:
                         out.append(Payment(d, src.key, src.amount, _c(src.amount * pct)))
                 y, m = nxt.year, nxt.month

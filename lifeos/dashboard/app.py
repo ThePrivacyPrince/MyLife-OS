@@ -3757,6 +3757,9 @@ def payday_autopilot() -> None:
     cfg = K.settings(s)
     st.caption(f"Payday is {K.schedule_text(s)}. Enter the real take-home, move the money in your bank app, then "
                "record it here. Cover food, gas, your son and urgent bills first if this week is tight.")
+    _mm = CP.pay_days_mismatch(s)
+    if _mm:
+        st.warning(_mm, icon="📅")
     c = st.columns([1, 2])
     c[0].text_input("Take-home this paycheck", key="pd_amt", placeholder="$")
     raw = val("pd_amt", "")
@@ -3774,8 +3777,13 @@ def payday_autopilot() -> None:
             f'<div style="font-size:12px;color:#5b615d">{icon} {name} · {cfg["split"][k]}%</div>'
             f'<div style="font-size:26px;font-weight:700;margin:4px 0">{M.fmt(plan[k])}</div>'
             f'<div style="font-size:12px;color:#5b615d">{desc}</div></div>', unsafe_allow_html=True)
-    if cfg["roll_obligations"] and not K.open_debts(s) and cfg["split"].get("obligations"):
-        st.success("Debt-free: the obligations share rolls into the Vault, not into spending.", icon="🎉")
+    if cfg["roll_obligations"] and cfg["split"].get("obligations"):
+        _free = K.debt_free(s)
+        if _free:
+            st.success("Debt-free: the obligations share rolls into the Vault, not into spending.", icon="🎉")
+        elif _free is None:
+            st.caption("No debts recorded yet - the obligations share stays on obligations until you add them "
+                       "(Debt playbook) and pay them off.")
     debts = DP.debts(s, "plan") + DP.debts(s, "settle")
     target = DP.plan(s).target
     ids = [f.id for f in debts]
@@ -4521,6 +4529,15 @@ def page_today() -> None:
     if today_blocks:
         st.caption("📅 Schedule: " + " · ".join(f"{P.KINDS.get(b.kind, '•')} {b.time_label} {b.title}"
                                                for b in today_blocks))
+    # follow-ups due today, from every workspace - one line, so nothing waiting slips while you stay on Today
+    _fu = [t for t in plan.blocked + plan.waiting if t.follow_up_date and t.follow_up_date <= day and visible(t)]
+    if _fu:
+        _by: dict = {}
+        for t in _fu:
+            _by[FA.of_task(t)] = _by.get(FA.of_task(t), 0) + 1
+        st.warning(f"🔁 {len(_fu)} follow-up(s) due: " + " · ".join(t.title for t in _fu[:3])
+                   + (f" +{len(_fu) - 3} more" if len(_fu) > 3 else "") + " - "
+                   + " · ".join(f"{FA.label(s, w)} {n}" for w, n in _by.items()), icon="🔁")
     outcomes_strip("today")
     st.subheader("What matters today")
     st.caption("Tiered like third-party risk: by the consequence of missing it. Moderate and Low wait in their "

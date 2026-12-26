@@ -114,7 +114,14 @@ def import_text(s: Session, text: str, today: dt.date) -> dict:
             s.add(v)
             s.flush()
         if b.get("workspace"):
-            v.workspace = str(b["workspace"])
+            from lifeos.engines import workspaces as WS
+            from lifeos.services import focus_areas as FA
+            key = str(b["workspace"]).strip()
+            if key not in WS.WORKSPACES or key == WS.HOME:
+                raise ValidationError(f"{name}: workspace '{key}' isn't one of "
+                                      f"{', '.join(k for k in WS.ORDER if k != WS.HOME)}.")
+            if v.workspace != key:
+                FA.set_venture_workspace(s, v.id, key)
         if b.get("role") and not v.role:
             v.role = str(b["role"])
         have = {r.text for r in lessons(s, v.id)}

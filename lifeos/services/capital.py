@@ -121,9 +121,23 @@ def set_source_active(s: Session, source_id: int, active: bool) -> None:
 
 
 def _engine_sources(s: Session) -> list[E.Source]:
+    from lifeos.services import keep as K  # one weekend rule for Keep and the forecast
+    rule = K.settings(s)["weekend"]
     return [E.Source(x.id, x.name, x.kind, x.first_date, x.take_home_pct, x.rate, x.hours_first, x.hours,
-                     x.end_date, x.amount, tuple(int(d) for d in x.pay_days.split(",")) if x.pay_days else (1, 15))
+                     x.end_date, x.amount, tuple(int(d) for d in x.pay_days.split(",")) if x.pay_days else (1, 15),
+                     rule)
             for x in sources(s)]
+
+
+def pay_days_mismatch(s: Session) -> str | None:
+    """Salary pay days on an income source that differ from Keep's pay days - they should be the same paycheck."""
+    from lifeos.services import keep as K
+    keep_days = K.settings(s)["pay_days"]
+    for x in sources(s):
+        if x.kind == "semimonthly" and x.active and keep_days and [int(d) for d in x.pay_days.split(",")] != keep_days:
+            return (f"{x.name} is paid on days {x.pay_days.replace(',', ' & ')}, but Keep's pay days are "
+                    f"{' & '.join(map(str, keep_days))} - make them match.")
+    return None
 
 
 def log_income(s: Session, amount, day: dt.date, today: dt.date, source_id: int | None = None, note: str = "") -> IncomeEntry:

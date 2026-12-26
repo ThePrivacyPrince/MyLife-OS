@@ -168,11 +168,13 @@ def test_wsp10_debt_free_rolls_obligations_into_the_vault(s):
     assert p == {"vault": Decimal("1800.00"), "essentials": Decimal("450.00"), "obligations": Decimal("450.00"),
                  "fun": Decimal("300.00")}
     K.configure(s, roll_obligations=True)
+    assert K.split_plan(s, "3000")["obligations"] == Decimal("450.00")    # no debts recorded: unknown, nothing rolls
+    f = M.create_fund(s, name="Tickets", space="owed", target="2000")
+    assert K.split_plan(s, "3000")["obligations"] == Decimal("450.00")    # still owed
+    M.add_entry(s, f.id, "payment", "2000", day=D, today=D)
     p = K.split_plan(s, "3000")
-    assert p["vault"] == Decimal("2250.00") and p["obligations"] == 0      # no debts: Vault, not spending
-    M.create_fund(s, name="Tickets", space="owed", target="2000")
-    assert K.split_plan(s, "3000")["obligations"] == Decimal("450.00")
-    assert sum(K.split_plan(s, "3000").values()) == Decimal("3000")
+    assert p["vault"] == Decimal("2250.00") and p["obligations"] == 0      # paid off: Vault, not spending
+    assert sum(p.values()) == Decimal("3000")
 
 
 def test_wsp11_vault_habit_counts_per_pay_period(s):
@@ -191,7 +193,7 @@ def test_wsp12_semimonthly_salary_forecast():
     assert [p.day for p in pays] == [dt.date(2027, 1, 15), dt.date(2027, 2, 1), dt.date(2027, 2, 15), dt.date(2027, 3, 1)]
     assert pays[0].net == Decimal("3000.00")
     feb = CE.Source("f", "End of month", "semimonthly", dt.date(2027, 2, 1), Decimal(100), amount=Decimal(1),
-                    pay_days=(15, 31))
+                    pay_days=(15, 31), weekend="on")
     assert dt.date(2027, 2, 28) in [p.day for p in CE.payments([feb], dt.date(2027, 2, 1), dt.date(2027, 2, 28))]
 
 
@@ -204,3 +206,29 @@ def test_wsp13_salary_source_validation(s):
     src = CP.add_source(s, name="Contract", kind="semimonthly", first_date=D, amount="4166.67", pay_days="1st & 15th",
                         take_home_pct=72)
     assert src.pay_days == "1,15"
+
+
+def test_wsp14_review_fixes(s):
+    import datetime as dt
+    from decimal import Decimal
+    from lifeos.engines import capital as E
+    from lifeos.errors import ValidationError
+    from lifeos.services import keep as K, lessons as LS, money as M
+    K.configure(s, split={"vault": 60, "essentials": 15, "obligations": 15, "fun": 10}, pay_days=[1, 15],
+                roll_obligations=True)
+    # no debts recorded: unknown, so nothing rolls
+    assert K.debt_free(s) is None
+    assert K.split_plan(s, "3000")["obligations"] == Decimal("450.00")
+    M.create_fund(s, name="Tickets", space="owed", target="2000")
+    assert K.debt_free(s) is False and K.split_plan(s, "3000")["obligations"] == Decimal("450.00")
+    # the forecast applies Keep's weekend rule: Sat May 1 2027 -> Fri Apr 30
+    src = E.Source(1, "Salary", "semimonthly", dt.date(2027, 4, 1), Decimal(72), amount=Decimal("4166.67"),
+                   pay_days=(1, 15), weekend="before")
+    days = [p.day for p in E.payments([src], dt.date(2027, 4, 1), dt.date(2027, 5, 31))]
+    assert dt.date(2027, 4, 30) in days and dt.date(2027, 5, 1) not in days
+    assert K.paydays_between(s, dt.date(2027, 4, 29), dt.date(2027, 5, 2)) == [dt.date(2027, 4, 30)]
+    # a workspace typo in the lessons import is refused
+    bad = "engagements:\n  - engagement: Old job\n    workspace: Work\n    lessons: []\n"
+    import pytest
+    with pytest.raises(ValidationError):
+        LS.import_text(s, bad, dt.date(2026, 12, 26))

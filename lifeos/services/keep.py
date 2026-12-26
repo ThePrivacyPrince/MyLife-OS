@@ -123,11 +123,8 @@ def _scheduled(year: int, month: int, dom: int) -> dt.date:
 
 
 def _shift(d: dt.date, rule: str) -> dt.date:
-    if d.weekday() < 5 or rule == "on":
-        return d
-    if rule == "before":
-        return d - dt.timedelta(days=d.weekday() - 4)
-    return d + dt.timedelta(days=7 - d.weekday())
+    from lifeos.engines.capital import shift_weekend
+    return shift_weekend(d, rule)
 
 
 def paydays_between(s: Session, lo: dt.date, hi: dt.date) -> list[dt.date]:
@@ -227,7 +224,7 @@ def split_plan(s: Session, amount) -> dict[str, Decimal]:
     sp = cfg["split"]
     out = {k: (amt * Decimal(v) / Decimal(100)).quantize(M.CENT, rounding=ROUND_DOWN) for k, v in sp.items()}
     out["vault"] += amt - sum(out.values())
-    if cfg["roll_obligations"] and out.get("obligations") and not open_debts(s):
+    if cfg["roll_obligations"] and out.get("obligations") and debt_free(s):
         out["vault"] += out["obligations"]  # debt-free: the obligations share goes to the Vault, not to spending
         out["obligations"] = M.ZERO
     return out
@@ -235,6 +232,14 @@ def split_plan(s: Session, amount) -> dict[str, Decimal]:
 
 def open_debts(s: Session) -> list[Fund]:
     return [f for f in M.funds_in(s, "owed") if M.remaining(f) > 0]
+
+
+def debt_free(s: Session) -> bool | None:
+    """True only when debts were recorded and all are paid; None when none were ever recorded (unknown, not zero)."""
+    owed = M.funds_in(s, "owed", include_closed=True)
+    if not owed:
+        return None
+    return all(M.remaining(f) <= 0 for f in owed)
 
 
 def record_payday(s: Session, amount, today: dt.date, *, vault_amount=None, obligation_amount=None,
