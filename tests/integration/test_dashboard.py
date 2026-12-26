@@ -110,7 +110,7 @@ def test_int09_level_and_tracking_key_results_render(seeded_db):
 
 
 
-@pytest.mark.parametrize("view", ["Agenda", "Week", "Month", "Weekly review"])
+@pytest.mark.parametrize("view", ["Agenda", "Week", "Month", "Weekly review", "Build my week"])
 def test_int10_planner_views_render(seeded_db, view):
     at = AppTest.from_file(APP, default_timeout=30)
     at.run()
@@ -687,4 +687,23 @@ def test_int40_quick_add_lands_in_workspace_and_lessons_close_out(seeded_db):
     with unit_of_work(session_factory(eng)) as s:
         assert s.scalar(select(Venture).where(Venture.name == "Old Job")).active is False
     assert any("Playbook" in h.value for h in at.subheader)
+    assert not at.exception, at.exception
+
+
+def test_int41_build_approve_and_export_the_week(seeded_db):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    go(at, "Planner")
+    at.session_state["pl_view"] = "Build my week"
+    at.run()
+    [b for b in at.button if b.label == "Build this week's plan"][0].click().run()
+    assert any("Proposal ready" in x.value for x in at.success), [e.value for e in at.error]
+    assert any("Proposed - nothing has moved yet" in m.value for m in at.markdown)
+    drops = [b for b in at.button if b.label == "Drop"]
+    if drops:
+        drops[0].click().run()
+        assert any("Dropped" in x.value for x in at.success), [e.value for e in at.error]
+    [b for b in at.button if b.label == "✅ Approve this week"][0].click().run()
+    assert any("your week is planned" in x.value for x in at.success), [e.value for e in at.error]
+    assert at.get("download_button"), "phone export appears once approved"
     assert not at.exception, at.exception

@@ -1164,3 +1164,35 @@ class Lesson(Base):
     kind: Mapped[str] = mapped_column(String(12))   # pain | worked | observation | lesson | skill
     text: Mapped[str] = mapped_column(Text)
     carry_forward: Mapped[bool] = mapped_column(Boolean, default=False)  # part of your playbook for the next one
+
+
+# ---------------------------------------------------------------- week builder (proposed and approved weeks, kept)
+class WeekPlan(Base):
+    """A proposed week (or a mid-week re-plan). Nothing moves until it's approved; old plans stay on the books."""
+
+    __tablename__ = "week_plans"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    week_start: Mapped[dt.date] = mapped_column(Date)              # Monday
+    first_day: Mapped[dt.date] = mapped_column(Date)               # first day planned (a re-plan starts mid-week)
+    kind: Mapped[str] = mapped_column(String(8), default="week")   # week | replan
+    status: Mapped[str] = mapped_column(String(10), default="proposed")  # proposed | approved | superseded
+    created_on: Mapped[dt.date] = mapped_column(Date)
+    approved_on: Mapped[dt.date | None] = mapped_column(Date)
+    notes: Mapped[str] = mapped_column(Text, default="")
+
+
+class WeekPlanItem(Base):
+    __tablename__ = "week_plan_items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("week_plans.id"))
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"))
+    kind: Mapped[str] = mapped_column(String(10))                  # task | money | deferred | decision
+    title: Mapped[str] = mapped_column(String(200))
+    day: Mapped[dt.date | None] = mapped_column(Date)
+    start_time: Mapped[dt.time | None] = mapped_column(Time)
+    minutes: Mapped[int | None] = mapped_column(Integer)
+    lane: Mapped[str] = mapped_column(String(10), default="personal")  # personal | work
+    tier: Mapped[str] = mapped_column(String(10), default="")
+    reason: Mapped[str] = mapped_column(Text, default="")
+    focus: Mapped[bool] = mapped_column(Boolean, default=False)    # the day's ONE task
+    included: Mapped[bool] = mapped_column(Boolean, default=True)  # you can drop a line before approving

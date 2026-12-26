@@ -87,3 +87,34 @@ then a **Coming up** strip with the nearest four deadlines across all pillars.
   - The pillar colors were checked for color-blind safety. Each bar is labeled, so color is never the only cue.
 
 Task due dates stay in the Planner and All tasks, so the Timeline remains about the big commitments.
+
+## 🗓️ Build my week (the Week Builder)
+**Planner → Build my week**, or the button at the end of the weekly review. LIFE OS proposes the week from your
+records; you change any line and approve it. **Nothing moves until you approve.**
+
+**How the week is built** (the same inputs always give the same plan, and every line says why):
+1. **Fixed time first.** Calendar blocks (imported .ics, classes, shifts, appointments) are never planned over. On a
+   payday, a 10-minute 💵 money block goes in first. No paydays show before Keep's **first paycheck** date.
+2. **Tier order.** 🔴 Critical, then the next step of each of this week's 🎯 outcomes, then 🟠 High, then 🟡 Moderate
+   and ⚪ Low if there's room. Inside a tier, the earliest due date goes first.
+3. **A realistic day.** Each day's own time is the Planner's realistic minutes (awake time minus calendar and
+   buffer, capped). It's never filled past that. A task with no estimate counts as the default (30 min) and says so.
+4. **Work in work hours.** Tasks in the Work workspace go inside your work blocks. Before a job starts (no work
+   blocks yet), they use your own time.
+5. **Recovery days** take Critical work only.
+6. **Nothing is silently dropped.** What doesn't fit goes to ⏭️ next week, with the reason. A Critical or High task that
+   can't fit before its due date is flagged ⚖️ *decide what gives*: you move something, shrink it, or move the due date
+   with a reason.
+7. **⭐ The ONE task** for each day is its highest-tier item. It's set as that day's focus when you approve, unless you
+   already set one.
+
+**Before approving:** move a line to another day, or drop it.
+
+**Approving:** each kept task is put on its day (a `PLANNED` TaskEvent with the plan's reason). Deferred work goes to
+next Monday with its reason. Every proposed and approved plan is kept.
+
+**When the week slips:** if work planned for an earlier day isn't done, Today shows **🔁 Re-plan the week**. The
+re-plan covers the rest of this week, with everything open competing by tier. You approve it the same way.
+
+**On your phone:** once approved, **📲 Download (.ics)** and import it into Google or Apple Calendar. Anything in the
+Work workspace is titled only **"Work block"**, so no work details leave LIFE OS.

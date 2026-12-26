@@ -51,14 +51,22 @@ HABITS = {
 def settings(s: Session) -> dict:
     raw = M.get_setting(s, "keep.settings")
     base = {"split": DEFAULT_SPLIT, "payday": 3, "goal": "25000", "level": "1000", "rate_target": 40, "jobs": [],
-            "pay_days": [], "weekend": "before", "roll_obligations": False}
+            "pay_days": [], "weekend": "before", "roll_obligations": False, "pay_start": None}
     return {**base, **(json.loads(raw) if raw else {})}
 
 
 def configure(s: Session, *, split: dict | None = None, payday: int | None = None, goal=None, level=None,
               rate_target: int | None = None, jobs: list | None = None, pay_days: list | None = None,
-              weekend: str | None = None, roll_obligations: bool | None = None) -> dict:
+              weekend: str | None = None, roll_obligations: bool | None = None, pay_start=...) -> dict:
     cfg = settings(s)
+    if pay_start is not ...:
+        if pay_start in (None, ""):
+            cfg["pay_start"] = None
+        else:
+            try:
+                cfg["pay_start"] = (pay_start if isinstance(pay_start, dt.date) else dt.date.fromisoformat(str(pay_start))).isoformat()
+            except ValueError:
+                raise ValidationError("First paycheck is a date, e.g. 2027-01-15.")
     if pay_days is not None:
         try:
             days = sorted({int(x) for x in pay_days})
@@ -112,7 +120,8 @@ def import_text(s: Session, text: str) -> dict:
         payday = WEEKDAYS.index(payday.capitalize())
     return configure(s, split=d.get("split"), payday=payday, goal=d.get("vault_goal"), level=d.get("level"),
                      rate_target=d.get("savings_rate_target"), jobs=d.get("income_jobs"), pay_days=d.get("pay_days"),
-                     weekend=d.get("weekend"), roll_obligations=d.get("roll_obligations"))
+                     weekend=d.get("weekend"), roll_obligations=d.get("roll_obligations"),
+                     **({"pay_start": d["first_paycheck"]} if "first_paycheck" in d else {}))
 
 
 # ---------------------------------------------------------------- pay schedule
@@ -127,7 +136,18 @@ def _shift(d: dt.date, rule: str) -> dt.date:
     return shift_weekend(d, rule)
 
 
+def pay_start(s: Session) -> dt.date | None:
+    """The first paycheck of the current job, if you've set it: no paydays before it (e.g. a new job not started)."""
+    v = settings(s).get("pay_start")
+    return dt.date.fromisoformat(v) if v else None
+
+
 def paydays_between(s: Session, lo: dt.date, hi: dt.date) -> list[dt.date]:
+    start_on = pay_start(s)
+    if start_on and hi < start_on:
+        return []
+    if start_on:
+        lo = max(lo, start_on)
     cfg = settings(s)
     if not cfg["pay_days"]:
         start = lo + dt.timedelta(days=(cfg["payday"] - lo.weekday()) % 7)

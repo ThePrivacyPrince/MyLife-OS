@@ -51,6 +51,7 @@ from lifeos.engines import jobprep as JP
 from lifeos.engines import learning as LRN
 from lifeos.engines import acquisition as AQ
 from lifeos.services import weekly as W
+from lifeos.services import weekbuilder as WB
 from lifeos.services import recurring as R
 from lifeos.services import tasks as T
 from lifeos.services.planner import detect_patterns, plan_day, recurring_adherence, review_day, save_review
@@ -1770,7 +1771,7 @@ def page_university() -> None:
 
 
 # ================================================================== Planner
-PL_VIEWS = ["Agenda", "Week", "Month", "Weekly review"]
+PL_VIEWS = ["Agenda", "Week", "Month", "Weekly review", "Build my week"]
 
 
 def _pl_anchor() -> dt.date:
@@ -2034,6 +2035,9 @@ def planner_weekly_review() -> None:
 
     st.divider()
     parking_review()
+    nxt = P.week_start(day) + dt.timedelta(days=7)
+    st.button(f"🗓️ Next: build the week of {nxt:%b} {nxt.day}", key="wr_build", type="primary",
+              on_click=go_build_week, args=(nxt,))
     hist = W.history(s)
     if hist:
         st.markdown("**📈 Past weeks**")
@@ -2046,6 +2050,86 @@ def planner_weekly_review() -> None:
             "class+study h": (h.summary.get("class_hours", 0) or 0) + (h.summary.get("study_hours", 0) or 0),
             "energy": h.energy, "top 3": " · ".join(h.focus or []),
         } for h in hist], hide_index=True, use_container_width=True)
+
+
+def go_build_week(week: dt.date) -> None:
+    SS["ws"], SS["nav_life"], SS["pl_view"], SS["pl_anchor"] = WSE.LIFE, "Planner", "Build my week", week
+
+
+def _plan_lines(rows, plan) -> None:
+    by_day: dict = {}
+    for r in rows:
+        if r.kind in ("task", "money"):
+            by_day.setdefault(r.day, []).append(r)
+    last = plan.week_start + dt.timedelta(days=6)
+    days = [plan.first_day + dt.timedelta(days=i) for i in range((last - plan.first_day).days + 1)]
+    editable = plan.status == "proposed"
+    for d0 in days:
+        lines = by_day.get(d0, [])
+        mins = sum((r.minutes or 0) for r in lines if r.included and r.lane != "work")
+        with st.expander(f"{d0:%a %b %d} · {len([r for r in lines if r.included])} item(s) · {mins} min of your own time",
+                         expanded=bool(lines) and (editable or d0 <= day + dt.timedelta(days=1))):
+            if not lines:
+                st.caption("Nothing planned - room to breathe.")
+            for r in lines:
+                c = st.columns([5, 1.6, 1]) if editable else st.columns([1])
+                when = r.start_time.strftime("%-I:%M %p").lower() if r.start_time else "Any time"
+                txt = (f"{'⭐ ' if r.focus else ''}**{when}** · {r.title} · {r.minutes or 0} min"
+                       + (" · 💼 work hours" if r.lane == "work" else ""))
+                c[0].markdown(txt if r.included else f"~~{txt}~~")
+                c[0].caption(r.reason + (" · the day's ONE task" if r.focus else ""))
+                if editable:
+                    c[1].selectbox("Day", days, index=days.index(r.day), key=f"wb_d{r.id}", label_visibility="collapsed",
+                                   format_func=lambda x: f"{x:%a %b %d}")
+                    c[1].button("Move", key=f"wb_m{r.id}", on_click=act, args=(
+                        lambda s, i=r.id: WB.edit_item(s, i, day=val(f"wb_d{i}")), "Moved"))
+                    c[2].button("Drop" if r.included else "Keep", key=f"wb_x{r.id}", on_click=act, args=(
+                        lambda s, i=r.id, inc=r.included: WB.edit_item(s, i, included=not inc),
+                        "Dropped" if r.included else "Kept"))
+
+
+def planner_build_week() -> None:
+    """Propose the week from your records; change any line; approve. Nothing moves until you approve."""
+    wk = P.week_start(_pl_anchor())
+    st.caption("Fixed time first (your calendar, recovery days, payday money). Then 🔴 Critical, this week's 🎯 outcomes, "
+               "🟠 High, and 🟡 Moderate / ⚪ Low only if there's room - never past a day's realistic limit or a due "
+               "date. Import your work schedule (.ics) below so work hours block time.")
+    if wk + dt.timedelta(days=6) < day:
+        st.info("That week is over - pick this week or a later one with ▶.")
+        return
+    if WB.replan_due(s, day) and wk == P.week_start(day):
+        st.warning(f"🔁 {len(WB.slipped(s, day))} task(s) slipped - re-plan the rest of this week?", icon="🔁")
+        st.button("Propose a re-plan", key="wb_replan", on_click=act, args=(
+            lambda s: WB.build_replan(s, day), "Re-plan proposed - check it, then approve"))
+    plan = WB.latest(s, wk)
+    c = st.columns([1.4, 3])
+    c[0].button("Build this week's plan" if plan is None else "Rebuild the proposal", key="wb_build", type="primary",
+                on_click=act, args=(lambda s: WB.build_week(s, wk, day), "Proposal ready - check it, then approve"))
+    if plan is None:
+        c[1].caption("No plan for this week yet.")
+        return
+    status = {"proposed": "📝 Proposed - nothing has moved yet", "approved": f"✅ Approved {plan.approved_on:%b %d}"
+              if plan.approved_on else "✅ Approved", "superseded": "Superseded"}[plan.status]
+    c[1].markdown(f"**{'Re-plan' if plan.kind == 'replan' else 'Week plan'} #{plan.id}** · {status}")
+    if plan.notes:
+        st.caption(plan.notes)
+    rows = WB.items(s, plan.id)
+    decisions = [r for r in rows if r.kind == "decision"]
+    for r in decisions:
+        st.error(f"⚖️ **{r.title}** - {r.reason}")
+    _plan_lines(rows, plan)
+    pushed = [r for r in rows if r.kind == "deferred"]
+    if pushed:
+        with st.expander(f"⏭️ Next week ({len(pushed)}) - no room after higher tiers"):
+            for r in pushed:
+                st.markdown(f"- {r.title} - :gray[{r.reason}]")
+    if plan.status == "proposed":
+        st.button("✅ Approve this week", key="wb_ok", type="primary", on_click=act, args=(
+            lambda s, i=plan.id: WB.approve(s, i, day), "Approved - your week is planned"))
+    elif plan.status == "approved":
+        st.download_button("📲 Download for your phone's calendar (.ics)", WB.export_ics(s, plan.id),
+                           file_name=f"lifeos-week-{wk:%Y-%m-%d}.ics", mime="text/calendar", key="wb_ics",
+                           help="Import into Google or Apple Calendar. Work items show only as 'Work block'.")
 
 
 def planner_add_section() -> None:
@@ -3872,6 +3956,8 @@ def keep_settings() -> None:
                                                        "on": "Paid that day"}[r])
     c[3].checkbox("Debt-free → obligations share goes to the Vault", value=cfg["roll_obligations"], key="ks_roll")
     c = st.columns(4)
+    c[0].date_input("First paycheck (new job)", value=K.pay_start(s), key="ks_pstart",
+                    help="No paydays before it - leave empty if you don't know yet.")
     c[1].text_input("Vault goal $", value=cfg["goal"], key="ks_goal")
     c[2].text_input("Level size $", value=cfg["level"], key="ks_lv")
     c[3].number_input("Savings-rate target %", 1, 100, int(cfg["rate_target"]), key="ks_rt")
@@ -3889,7 +3975,7 @@ def keep_settings() -> None:
         K.configure(s, split={k: val(f"ks_{k}") for k in K.BUCKETS}, payday=val("ks_pd"), goal=val("ks_goal"),
                     level=val("ks_lv"), rate_target=val("ks_rt"), jobs=jobs,
                     pay_days=[x for x in str(val("ks_pdays", "")).replace("&", ",").split(",") if x.strip()],
-                    weekend=val("ks_wk"), roll_obligations=val("ks_roll"))
+                    weekend=val("ks_wk"), roll_obligations=val("ks_roll"), pay_start=val("ks_pstart"))
     st.button("Save settings", key="ks_save", on_click=act, args=(save, "Saved"))
     up = st.file_uploader("…or import a Keep settings file (.yaml)", type=["yaml", "yml", "txt"], key="ks_up")
     if up is not None:
@@ -4416,7 +4502,7 @@ def page_planner() -> None:
     a, v = _pl_anchor(), _pl_view()
     top = st.columns([2.6, 0.55, 0.9, 0.55, 3.4])
     label = f"{a:%B %Y}" if v == "Month" else (f"Week of {P.week_start(a):%b} {P.week_start(a).day}"
-                                                if v in ("Week", "Weekly review") else f"{a:%b %Y}")
+                                                if v in ("Week", "Weekly review", "Build my week") else f"{a:%b %Y}")
     top[0].markdown(f"### 📅 {label}")
     top[1].button("◀", key="pl_prev", on_click=pl_move, args=(-1,), use_container_width=True)
     top[2].button("Today", key="pl_today", on_click=pl_today, use_container_width=True)
@@ -4430,7 +4516,7 @@ def page_planner() -> None:
     if v in ("Agenda", "Week"):
         outcome_manager()
     {"Agenda": planner_agenda, "Week": planner_week, "Month": planner_month,
-     "Weekly review": planner_weekly_review}[_pl_view()]()
+     "Weekly review": planner_weekly_review, "Build my week": planner_build_week}[_pl_view()]()
     planner_add_section()
 
 
@@ -4548,6 +4634,10 @@ def page_today() -> None:
     parking_capture()
     quick_decision("today")
     yesterday_card(plan)
+    if WB.replan_due(s, day):
+        c = st.columns([4, 1.4])
+        c[0].warning(f"🔁 {len(WB.slipped(s, day))} task(s) slipped - here's a re-plan, ready to approve.", icon="🔁")
+        c[1].button("Re-plan the week", key="td_replan", on_click=go_build_week, args=(day,), use_container_width=True)
     st.divider()
     with st.expander("🌙 Evening check - plan tomorrow in 3 questions", expanded=D.check_due(s, day)):
         daily_check_form()
