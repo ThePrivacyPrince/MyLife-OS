@@ -39,6 +39,7 @@ class Item:
     lane: str = "personal"     # "work" for work-workspace tasks
     outcome: bool = False      # the next step of one of this week's outcomes
     preferred: dt.date | None = None   # the day you already put it on - tried first
+    why_preferred: str = ""            # why the preferred day was picked, when it isn't a day you chose
 
 
 @dataclass
@@ -159,8 +160,10 @@ def build(items: list[Item], days: list[Day], today: dt.date) -> Proposal:
                 budget[d.day] -= it.minutes
             why = [LABEL[tier_word]]
             if it.preferred is not None:
-                why.append("kept on the day you chose" if d.day == it.preferred
-                           else f"moved from {it.preferred:%a} - no room left that day")
+                if d.day == it.preferred:
+                    why.append(it.why_preferred or "kept on the day you chose")
+                else:
+                    why.append(f"moved from {it.preferred:%a} - no room left that day")
             if overdue:
                 why.append(f"overdue since {it.due:%a %b %d} - earliest open time")
             elif it.due:

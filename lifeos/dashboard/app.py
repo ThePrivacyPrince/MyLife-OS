@@ -52,6 +52,8 @@ from lifeos.engines import learning as LRN
 from lifeos.engines import acquisition as AQ
 from lifeos.services import weekly as W
 from lifeos.services import weekbuilder as WB
+from lifeos.services import purchases as PU
+from lifeos.engines import purchases as PUE
 from lifeos.services import recurring as R
 from lifeos.services import tasks as T
 from lifeos.services.planner import detect_patterns, plan_day, recurring_adherence, review_day, save_review
@@ -123,6 +125,7 @@ if ws == WSE.LIFE:
     with st.sidebar.expander("Filters"):
         pillar_filter = st.multiselect("Pillars", list(ICON), format_func=lambda c: f"{ICON[c]} {c}")
         kind_filter = st.radio("Task type", ["All", "One-time", "Recurring"], horizontal=True)
+_BUYS = PU.by_task(s)   # task id -> purchase, so a purchase's price shows on its task card everywhere
 st.sidebar.caption(WSE.WORKSPACES[ws].blurb)
 st.sidebar.caption("Automate the repetitive. Systematize the important. Measure the meaningful.")
 
@@ -163,6 +166,9 @@ def meta_line(t: Task, overdue: bool = False) -> str:
         bits.append(f"due {t.due_date:%a %b %d}")
     if t.estimated_minutes:
         bits.append(f"~{t.estimated_minutes} min")
+    _p = _BUYS.get(t.id)
+    if _p is not None:
+        bits.append(f"🛒 {M.fmt(_p.price) if _p.price is not None else 'price not known'}")
     if t.status != S.PENDING:
         bits.append(f"**{t.status.replace('_', ' ')}**")
     if t.evidence_required:
@@ -1082,6 +1088,194 @@ def page_money() -> None:
                     for f in closed:
                         extra = f" · paid {M.fmt(f.paid_price)}" if f.paid_price is not None else ""
                         st.markdown(f"{'✅' if f.status == 'done' else '—'} {f.name}{extra}")
+
+
+# ================================================================== Buy list
+BL_PERIODS = {"day": "Day", "week": "Week", "month": "Month", "quarter": "Quarter", "year": "Year"}
+
+
+def _bl_bought(pid: int, amount, when: dt.date, note: str = "") -> None:
+    act(lambda s: PU.bought(s, pid, amount, today=day, day=when, note=note), "Checked off ✅ - spending recorded")
+
+
+def buy_item(p, r: TR.Tiered, cats: dict) -> None:
+    t = p.task
+    k = f"bl{p.id}"
+    price = M.fmt(p.price) if p.price is not None else ":orange[no price yet]"
+    due = ""
+    if t.due_date:
+        due = (f" · :red[**overdue** since {t.due_date:%b %d}]" if t.due_date < day else f" · due {t.due_date:%a %b %d}")
+    c = st.columns([7, 2])
+    c[0].markdown(f"**{t.title}** · {price}{due}  \n{cats[p.category]}" + (f" · {p.where}" if p.where else ""))
+    c[1].button("✅ Bought", key=f"{k}_quick", disabled=p.price is None, width="stretch",
+                help="Bought at the expected price, today. Different amount or day? Use More.",
+                on_click=_bl_bought, args=(p.id, p.price, day))
+    rule = PU.wait_needed(s, p.id, day)
+    if rule:
+        w = next((x for x in K.waiting(s) if x.item == t.title), None)
+        if w:
+            c[0].caption(f"⏳ Waiting until {w.wait_until:%a %b %d %H:%M} - a want, so it waits ({rule}).")
+        else:
+            c[0].caption(f"⏳ A want over $50: {rule}. Start the wait before you buy it.")
+            c[0].button("Start the wait", key=f"{k}_wait", on_click=act,
+                        args=(lambda s: K.start_wait(s, t.title, p.price, _now_local()), "Wait started ⏳"))
+    with st.expander("More: amount, day, edit, drop"):
+        a, b = st.columns(2)
+        amt = a.text_input("What it cost ($)", value="" if p.price is None else f"{p.price}", key=f"{k}_amt")
+        when = b.date_input("Day you paid", value=day, max_value=day, key=f"{k}_day")
+        note = st.text_input("Note (optional)", key=f"{k}_note")
+        st.button("✅ Check it off", key=f"{k}_ok", type="primary", on_click=_bl_bought, args=(p.id, amt, when, note))
+        st.divider()
+        e1, e2, e3 = st.columns(3)
+        nprice = e1.text_input("Expected price ($, blank = not known)", value="" if p.price is None else f"{p.price}",
+                               key=f"{k}_np")
+        ncat = e2.selectbox("Category", list(cats), index=list(cats).index(p.category), format_func=cats.get,
+                            key=f"{k}_nc")
+        nwhere = e3.text_input("Where", value=p.where, key=f"{k}_nw")
+        st.button("Save changes", key=f"{k}_save", on_click=act,
+                  args=(lambda s: PU.edit(s, p.id, price=val(f"{k}_np"), category=val(f"{k}_nc"), where=val(f"{k}_nw")),
+                        "Saved"))
+        tier_form(t, f"{k}_t")
+        why = st.text_input("Not buying it? Why", key=f"{k}_why")
+        st.button("Drop it", key=f"{k}_drop", on_click=act,
+                  args=(lambda s: PU.drop(s, p.id, val(f"{k}_why", ""), today=day),
+                        "Dropped - a want with a price counts toward Kept by not buying"))
+
+
+def buy_add_form(cats: dict) -> None:
+    unplanned = st.toggle("I already bought it (it wasn't on the list)", key="bla_unpl",
+                          help="Log it anyway, so you see where all your money went.")
+    with st.form("bl_add", clear_on_submit=True):
+        a, b = st.columns([3, 1])
+        title = a.text_input("What is it?", placeholder="e.g. Contacts")
+        price = b.text_input("Cost ($)" if unplanned else "Expected price ($)",
+                             help="Leave blank if you don't know yet - it stays unknown, never guessed.")
+        c1, c2 = st.columns(2)
+        cat = c1.selectbox("Category", list(cats), format_func=cats.get)
+        cons = c2.selectbox("If I don't buy it…", list(TR.CONSEQUENCES), index=1,
+                            format_func=lambda c: TR.CONSEQUENCES[c][1])
+        d1, d2 = st.columns(2)
+        has_due = d1.checkbox("It has a deadline", value=not unplanned)
+        due = d2.date_input("Buy by" if not unplanned else "Day you paid", value=day if unplanned else day + dt.timedelta(days=7))
+        where = st.text_input("Where (optional)")
+        if st.form_submit_button("Log it" if unplanned else "Add to the buy list", type="primary"):
+            if unplanned:
+                act(lambda s: PU.log_unplanned(s, title=title, amount=price, category=cat, today=day, day=due,
+                                               consequence=cons, where=where), "Logged 🧾")
+            else:
+                act(lambda s: PU.add(s, title=title, category=cat, price=price, consequence=cons, today=day,
+                                     due=due if has_due else None, where=where), "On the buy list 🛒")
+            st.rerun()
+
+
+def buy_spending(cats: dict) -> None:
+    period = st.segmented_control("Period", list(BL_PERIODS), format_func=BL_PERIODS.get, key="bl_period",
+                                  default="month") or "month"
+    r = PU.report(s, period, day, day)
+    st.caption(f"{r.lo:%a %b %d, %Y}" + ("" if r.lo == r.hi else f" - {r.hi:%a %b %d, %Y}")
+               + " · counted on the day you paid, at what you actually paid")
+    m = st.columns(4)
+    delta = r.spent - r.previous
+    m[0].metric("Spent", M.fmt(r.spent), delta=f"{'+' if delta >= 0 else '-'}{M.fmt(abs(delta))} vs last {period}",
+                delta_color="inverse")
+    m[1].metric("Not on the list", M.fmt(r.unplanned))
+    m[2].metric("Critical + High", M.fmt(r.by_tier.get("critical", M.ZERO) + r.by_tier.get("high", M.ZERO)),
+                help="Spent on needs (by their tier the day you bought them)")
+    if r.estimated:
+        m[3].metric("Estimates vs actual", M.fmt(r.actual_vs), delta=f"expected {M.fmt(r.estimated)}",
+                    delta_color="off")
+    else:
+        m[3].metric("Estimates vs actual", "-", help="Check off planned purchases that had a price to see this")
+    if not r.lines:
+        st.caption("Nothing bought or due in this period yet.")
+        return
+    table = []
+    for ln in r.lines:
+        table.append({"Category": cats.get(ln.category, ln.category), "Spent": M.fmt(ln.spent), "Bought": ln.bought,
+                      "Share": f"{(ln.spent * 100 / r.spent):.0f}%" if r.spent else "-",
+                      "Budget": "-" if ln.budget is None else (M.fmt(ln.budget) + (" ⚠️ over" if ln.spent > ln.budget else "")),
+                      "Coming up": M.fmt(ln.coming) + (f" + {ln.unpriced} no price" if ln.unpriced else "")})
+    st.dataframe(table, hide_index=True, width="stretch")
+    chart = {cats.get(ln.category, ln.category): float(ln.spent) for ln in r.lines if ln.spent}
+    if chart:
+        st.bar_chart(chart, horizontal=True)  # display only; the totals above are exact decimals
+    st.markdown("**By tier:** " + " · ".join(f"{TR.LABEL[t_]} {M.fmt(r.by_tier.get(t_, M.ZERO))}" for t_ in TR.TIERS))
+    if r.bought:
+        with st.expander(f"What you bought ({len(r.bought)})"):
+            for x in r.bought:
+                st.markdown(f"{x.paid_on:%a %b %d} · **{x.title}** · {M.fmt(x.paid)} · {cats.get(x.category, x.category)}"
+                            + ("" if x.planned else " · not on the list"))
+
+
+def buy_budgets(cats: dict) -> None:
+    st.caption("A monthly budget per category (optional). Quarter and year use 3× and 12×. A category with no "
+               "budget is tracked, never judged.")
+    cur = PU.budgets(s)
+    for k_ in cats:
+        a, b = st.columns([3, 2])
+        a.markdown(cats[k_])
+        b.text_input("Monthly budget ($)", value="" if k_ not in cur else f"{cur[k_]}", key=f"blb_{k_}",
+                     label_visibility="collapsed", placeholder="no budget",
+                     on_change=act, args=(lambda s, k_=k_: PU.set_budget(s, k_, val(f"blb_{k_}")), "Budget saved"))
+
+
+def page_buy_list() -> None:
+    st.title("🛒 Buy list")
+    st.caption("Everything you plan to buy, tiered by what happens if you don't. Check it off when you buy it, at "
+               "what it really cost, and see where your money goes by day, week, month, quarter and year. "
+               "Purchases are tasks, so they show up in Build my week (on payday) and in your calendar.")
+    cats = PU.categories(s)
+    rows = PU.rows(s, day)
+    known, gap = PUE.open_total(rows)
+    month = PU.report(s, "month", day, day)
+    soon = [x for x in rows if x.status == "open" and x.due and day <= x.due <= day + dt.timedelta(days=7)]
+    m = st.columns(4)
+    m[0].metric("Still to buy", M.fmt(known), help=f"{gap} item(s) with no price aren't in this total" if gap else None)
+    m[1].metric("Due in 7 days", M.fmt(sum((x.price for x in soon if x.price is not None), M.ZERO)),
+                help=f"{len(soon)} item(s)")
+    m[2].metric("Spent this month", M.fmt(month.spent))
+    m[3].metric("Open needs", sum(1 for x in rows if x.status == "open" and x.tier in PUE.NEEDS),
+                help="Critical + High purchases still open")
+    fl = PU.flags(s, day)
+    if fl:
+        with st.container(border=True):
+            st.markdown("**🛰️ Monitoring**")
+            for f in fl:
+                {"red": st.error, "amber": st.warning}.get(f.level, st.info)(f.text)
+    tab_list, tab_spend, tab_add, tab_set = st.tabs(["🛒 To buy", "📊 Where the money went", "➕ Add", "⚙️ Budgets & calendar"])
+    with tab_list:
+        board = PU.open_list(s, day)
+        if not any(board.values()):
+            st.caption("Nothing on the list. Add what you need to buy - taxes, contacts, gear - under ➕ Add.")
+        for tier in TR.TIERS:
+            items = board.get(tier, [])
+            if not items:
+                continue
+            total = sum((p.price for p, _ in items if p.price is not None), M.ZERO)
+            st.markdown(f"#### {TR.LABEL[tier]} · {len(items)} · {M.fmt(total)}")
+            for p, r in items:
+                with st.container(border=True):
+                    buy_item(p, r, cats)
+        closed = [x for x in rows if x.status != "open"]
+        if closed and st.toggle(f"Show bought & dropped ({len(closed)})", key="bl_closed"):
+            for x in sorted(closed, key=lambda x: (x.paid_on or dt.date.min), reverse=True)[:50]:
+                with st.expander(("✅ " if x.status == "bought" else "— ") + x.title
+                                 + (f" · {M.fmt(x.paid)} on {x.paid_on:%b %d}" if x.status == "bought" else " · dropped")
+                                 + f" · {cats.get(x.category, x.category)}"):
+                    st.text_input("Mistake? Why", key=f"blu_{x.key}")
+                    st.button("Put it back on the list", key=f"blu_ok_{x.key}", on_click=act,
+                              args=(lambda s, i=x.key: PU.undo(s, i, val(f"blu_{i}", ""), today=day), "Back on the list"))
+    with tab_spend:
+        buy_spending(cats)
+    with tab_add:
+        buy_add_form(cats)
+    with tab_set:
+        buy_budgets(cats)
+        st.divider()
+        st.download_button("📅 Download the buy list for my calendar (.ics)", PU.export_ics(s, day),
+                           file_name="lifeos-buy-list.ics", mime="text/calendar", key="bl_ics",
+                           help="Every open purchase with a date, as an all-day event. Import it again any time - "
+                                "events update instead of duplicating.")
 
 
 # ================================================================== Deals (acquisitions)
@@ -4649,6 +4843,15 @@ def page_today() -> None:
 def ws_signals(here: str, plan) -> None:
     """The reminders that used to crowd Today, each shown only in its own workspace."""
     if here == "money":
+        _known, _gap = PUE.open_total(PU.rows(s, day))
+        for _f in PU.flags(s, day):
+            if _f.level == "red":
+                st.error(f"🛒 {_f.text} - Buy list")
+            elif _f.level == "amber":
+                st.warning(f"🛒 {_f.text} - Buy list")
+        if _known or _gap:
+            st.caption(f"🛒 **Buy list:** {M.fmt(_known)} still to buy" + (f" + {_gap} with no price" if _gap else "")
+                       + " - Buy list page")
         _cr = CP.report(s, day)
         _cur = next((v for v in _cr.phases if v.phase.start and v.phase.start <= day <= v.phase.end), None)
         if _cur:
@@ -5552,7 +5755,7 @@ def page_review() -> None:
         lambda s: save_review(s, day, val("rv_note", "")), "Review saved"))
 
 
-ROUTES = {"Today": page_today, "Lessons": page_lessons, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Ventures": page_ventures, "Principles": page_principles, "Money": page_money, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
+ROUTES = {"Today": page_today, "Lessons": page_lessons, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Ventures": page_ventures, "Principles": page_principles, "Money": page_money, "Buy list": page_buy_list, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
  "Review": page_review}
 if page == "Home":
     page_home(ws)

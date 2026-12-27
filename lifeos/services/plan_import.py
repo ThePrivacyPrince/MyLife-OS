@@ -41,7 +41,7 @@ def import_plan(s: Session, data: dict, today: dt.date) -> dict:
         raise ValidationError(f"Plan '{name}' was already imported. Edit it on the Plan page instead.")
     reason = f"Imported plan '{name}'"
     warnings: list[str] = []
-    summary = {"vision": 0, "goals_created": 0, "goals_updated": 0, "objectives": 0, "key_results": 0, "tasks": 0}
+    summary = {"vision": 0, "goals_created": 0, "goals_updated": 0, "objectives": 0, "key_results": 0, "tasks": 0, "purchases": 0}
 
     # Tier 1
     vision_code = None
@@ -133,6 +133,26 @@ def import_plan(s: Session, data: dict, today: dt.date) -> dict:
                 raise ValidationError(f"{where}: 'after: {dep}' must name a task key listed above it.")
             add_dependency(s, task.id, task_keys[dep])
         summary["tasks"] += 1
+
+    # Purchases (the buy list): each is a task with a price and a category
+    from lifeos.services import purchases as PU
+    for i, b in enumerate(data.get("purchases", []), 1):
+        where = f"purchase #{i}"
+        p = PU.add(s, title=_req(b, "title", where), category=str(b.get("category", "other")), today=today,
+                   price=b.get("price"), consequence=b.get("consequence"),
+                   due=_date(b["due"], where) if b.get("due") else None,
+                   scheduled=_date(b["scheduled"], where) if b.get("scheduled") else None,
+                   priority=b.get("priority", 2), where=str(b.get("where", "")), notes=b.get("notes", ""),
+                   workspace=b.get("workspace"))
+        if b.get("key"):
+            if b["key"] in task_keys:
+                raise ValidationError(f"{where}: key '{b['key']}' is used twice.")
+            task_keys[b["key"]] = p.task_id
+        for dep in ([b["after"]] if isinstance(b.get("after"), str) else (b.get("after") or [])):
+            if dep not in task_keys:
+                raise ValidationError(f"{where}: 'after: {dep}' must name a task or purchase key listed above it.")
+            add_dependency(s, p.task_id, task_keys[dep])
+        summary["purchases"] += 1
 
     C._plan_log(s, "plan", name, "imported", to=str(summary), reason=reason)
     s.flush()

@@ -1,5 +1,8 @@
 # Money
 
+**🛒 Buy list** (its own page in the Money workspace): everything you plan to buy, tiered, checked off at
+what it really cost, with spending by category and period. See [buy-list.md](buy-list.md).
+
 ## 🔑 Keep (top of the Money page)
 A system that keeps money even when motivation is low, built for ADHD: automate the good, add friction to the bad, and make keeping a habit you can see.
 

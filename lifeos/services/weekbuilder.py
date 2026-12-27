@@ -24,6 +24,7 @@ from lifeos.services import focus as FO
 from lifeos.services import focus_areas as FA
 from lifeos.services import keep as K
 from lifeos.services import planner_cal as PC
+from lifeos.services import purchases as PU
 from lifeos.services import tasks as T
 
 PLANNABLE = (S.PENDING, S.IN_PROGRESS)
@@ -91,12 +92,22 @@ def _items(s: Session, today: dt.date, first: dt.date, last: dt.date, *, replan:
     week = week_start(today)
     outcome_ids = {o.next_task_id for o in s.scalars(select(WeeklyOutcome).where(WeeklyOutcome.next_task_id.is_not(None)))
                    if o.week_start >= week and o.status in ("open", "waiting")}
+    buys = PU.by_task(s)
+    paydays = [d for d in K.paydays_between(s, first, last) if d >= today]
     out = []
     for t, r in [(t, r) for rows in FA.board(s, tasks, today).values() for t, r in rows]:
         est = t.estimated_minutes
         pref = t.scheduled_date if t.scheduled_date is not None and first <= t.scheduled_date <= last else None
-        out.append(E.Item(t.id, t.title, r.tier, est or cfg.default_task_estimate_minutes, est is not None,
-                          t.due_date, E.WORK if FA.of_task(t) == "work" else "personal", t.id in outcome_ids, pref))
+        title, why = t.title, ""
+        if t.id in buys:
+            title = PU.week_label(buys[t.id])
+            # a purchase you haven't put on a day goes on payday, when the money comes in (if that's before it's due)
+            pay = next((d for d in paydays if t.due_date is None or d <= t.due_date), None)
+            if pref is None and pay is not None and buys[t.id].price is not None:
+                pref, why = pay, "on payday - the money comes in that day"
+        out.append(E.Item(t.id, title, r.tier, est or cfg.default_task_estimate_minutes, est is not None,
+                          t.due_date, E.WORK if FA.of_task(t) == "work" else "personal", t.id in outcome_ids, pref,
+                          why))
     return out
 
 

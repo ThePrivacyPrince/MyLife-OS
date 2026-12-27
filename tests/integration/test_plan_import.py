@@ -49,7 +49,7 @@ def test_imp01_full_chain_is_created_and_linked(s, today, plan):
     seed(s, today)
     out = import_plan(s, plan, today)
     assert out["summary"] == {"vision": 1, "goals_created": 1, "goals_updated": 1, "objectives": 2,
-                              "key_results": 3, "tasks": 2}
+                              "key_results": 3, "tasks": 2, "purchases": 0}
     g1 = s.scalar(select(Goal).where(Goal.code == "BUS-G001"))
     assert g1.title == "Open with six units" and g1.vision.title == "A business that runs without me"
     assert g1.baseline == "2 units"

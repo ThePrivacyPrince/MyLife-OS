@@ -66,6 +66,15 @@ tasks:                              # dated checklist items
     workspace: money                # optional: which workspace it lives in
 ```
 
+```yaml
+purchases:                          # the buy list - see buy-list.md
+  - title: Contacts
+    category: health
+    price: 180                      # optional; blank = not known yet
+    consequence: severe
+    due: 2027-02-15
+```
+
 ### Key result types
 
 | `measure` | Meaning | Example | How you record it |

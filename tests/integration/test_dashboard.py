@@ -13,7 +13,7 @@ def go(at, page):
     return at.sidebar.radio(key=f"nav_{w}").set_value(page).run()
 
 
-PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Principles", "Decisions", "Ventures", "Money", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
+PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Principles", "Decisions", "Ventures", "Money", "Buy list", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
 
 
 @pytest.fixture
@@ -706,4 +706,25 @@ def test_int41_build_approve_and_export_the_week(seeded_db):
     [b for b in at.button if b.label == "✅ Approve this week"][0].click().run()
     assert any("your week is planned" in x.value for x in at.success), [e.value for e in at.error]
     assert at.get("download_button"), "phone export appears once approved"
+    assert not at.exception, at.exception
+
+
+def test_int42_buy_list_add_check_off_and_see_spending(seeded_db):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    go(at, "Buy list")
+    assert not at.exception, at.exception
+    form_inputs = [x for x in at.text_input if x.label == "What is it?"]
+    form_inputs[0].input("Contacts")
+    [x for x in at.text_input if x.label == "Expected price ($)"][0].input("180")
+    [b for b in at.button if b.label == "Add to the buy list"][0].click().run()
+    assert any("On the buy list" in x.value for x in at.success), [e.value for e in at.error]
+    assert any("**Contacts** · $180" in m.value for m in at.markdown), [m.value for m in at.markdown][:40]
+    [b for b in at.button if b.label == "✅ Bought"][0].click().run()
+    assert any("Checked off" in x.value for x in at.success), [e.value for e in at.error]
+    assert any(m.label == "Spent this month" and m.value == "$180" for m in at.metric)
+    at.session_state["bl_period"] = "year"
+    at.run()
+    assert any(m.label == "Spent" and m.value == "$180" for m in at.metric)
+    assert at.get("download_button")
     assert not at.exception, at.exception

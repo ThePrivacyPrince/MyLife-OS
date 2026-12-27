@@ -42,6 +42,9 @@ Business · Relationships · Environment · Finances · Education.
 - **Family (private):** custody & co-parenting case management: parenting calendar (scheduled vs actual,
   proposals), append-only chronology and comms log, evidence index, issue register, attorney questions, parenting-plan
   positions, and a Tier 1 action plan pinned to the top of Today ([details](docs/family.md)).
+- **Buy list:** everything you plan to buy, tiered by what happens if you don't, checked off at what it really
+  cost, with spending by category for the day, week, month, quarter and year, monitoring flags, payday
+  scheduling in the Week Builder and a calendar file. See [docs/buy-list.md](docs/buy-list.md).
 - **Week Builder:** proposes the week around your calendar, by tier, within a realistic day, with a reason on every
   line. You approve it before anything moves; slipped work gets a re-plan; the approved week exports to your phone
   ([details](docs/planner.md#-build-my-week-the-week-builder)).

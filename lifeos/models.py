@@ -1196,3 +1196,22 @@ class WeekPlanItem(Base):
     reason: Mapped[str] = mapped_column(Text, default="")
     focus: Mapped[bool] = mapped_column(Boolean, default=False)    # the day's ONE task
     included: Mapped[bool] = mapped_column(Boolean, default=True)  # you can drop a line before approving
+
+
+class Purchase(Base):
+    """One line on the buy list. It rides on a Task (tier, dates, Week Builder, audit trail); this row adds the money.
+    price None = not known yet (never guessed). paid_* are filled in when you check it off."""
+
+    __tablename__ = "purchases"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"), unique=True)
+    category: Mapped[str] = mapped_column(String(20))
+    price: Mapped[Decimal | None] = mapped_column(DecimalText)       # what you expect to pay
+    where: Mapped[str] = mapped_column(String(120), default="")      # store, site or person
+    planned: Mapped[bool] = mapped_column(Boolean, default=True)     # False = bought without being on the list
+    paid: Mapped[Decimal | None] = mapped_column(DecimalText)        # what it actually cost
+    paid_on: Mapped[dt.date | None] = mapped_column(Date)
+    paid_tier: Mapped[str | None] = mapped_column(String(10))        # its tier on the day you bought it
+    created_on: Mapped[dt.date] = mapped_column(Date)
+    task: Mapped[Task] = relationship()
+
