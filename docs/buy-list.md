@@ -56,7 +56,10 @@ The Work and business categories use your workspace names, set in Settings, so r
   - **Spent and share.**
   - **Budget:** monthly, ×3 for a quarter and ×12 for a year; none is shown for a day or week.
   - **Coming up:** open purchases due in the period, with how many have no price.
-- **Also shown:** a chart by category, a total for each tier, and everything bought in the period.
+- **Charts:** a column per category (amount and share on top) and a donut showing each category's share, in
+  the same colors, with the total in the middle. The seven biggest categories are shown, the rest fold into
+  "Other". Hover for details.
+- **Also shown:** a total for each tier, and everything bought in the period.
 
 ## 🛰️ Monitoring flags
 Continuous monitoring, as in risk management. Each flag says what's wrong:

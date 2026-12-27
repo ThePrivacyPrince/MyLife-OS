@@ -1196,15 +1196,62 @@ def buy_spending(cats: dict) -> None:
                       "Budget": "-" if ln.budget is None else (M.fmt(ln.budget) + (" ⚠️ over" if ln.spent > ln.budget else "")),
                       "Coming up": M.fmt(ln.coming) + (f" + {ln.unpriced} no price" if ln.unpriced else "")})
     st.dataframe(table, hide_index=True, width="stretch")
-    chart = {cats.get(ln.category, ln.category): float(ln.spent) for ln in r.lines if ln.spent}
-    if chart:
-        st.bar_chart(chart, horizontal=True)  # display only; the totals above are exact decimals
+    spend_charts(r, cats)
     st.markdown("**By tier:** " + " · ".join(f"{TR.LABEL[t_]} {M.fmt(r.by_tier.get(t_, M.ZERO))}" for t_ in TR.TIERS))
     if r.bought:
         with st.expander(f"What you bought ({len(r.bought)})"):
             for x in r.bought:
                 st.markdown(f"{x.paid_on:%a %b %d} · **{x.title}** · {M.fmt(x.paid)} · {cats.get(x.category, x.category)}"
                             + ("" if x.planned else " · not on the list"))
+
+
+# Categorical slots in fixed order (validated for colorblind separation); the 8th place is always "Other".
+CHART_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"]
+OTHER_COLOR = "#9c9c9c"
+
+
+def spend_charts(r, cats: dict) -> None:
+    """Where the money went, two ways: a column per category (how much) and a donut (what share).
+    Display only - the exact decimal totals are in the table above. Biggest seven categories, then Other."""
+    import altair as alt
+    spent = sorted([ln for ln in r.lines if ln.spent], key=lambda ln: -ln.spent)
+    if not spent:
+        return
+    top, rest = spent[:7], spent[7:]
+    rows = [{"Category": cats.get(ln.category, ln.category), "Spent": float(ln.spent), "Amount": M.fmt(ln.spent),
+             "Share": f"{ln.spent * 100 / r.spent:.0f}%", "Color": CHART_COLORS[i]} for i, ln in enumerate(top)]
+    if rest:
+        other = sum((ln.spent for ln in rest), M.ZERO)
+        rows.append({"Category": f"Other ({len(rest)})", "Spent": float(other), "Amount": M.fmt(other),
+                     "Share": f"{other * 100 / r.spent:.0f}%", "Color": OTHER_COLOR})
+    for row in rows:
+        row["Label"] = f"{row['Amount']} · {row['Share']}"
+    order = [row["Category"] for row in rows]
+    color = alt.Color("Category:N", sort=order, legend=None,
+                      scale=alt.Scale(domain=order, range=[row["Color"] for row in rows]))
+    tip = [alt.Tooltip("Category:N"), alt.Tooltip("Amount:N", title="Spent"), alt.Tooltip("Share:N")]
+    data = alt.Data(values=rows)
+    c1, c2 = st.columns([3, 2])
+    with c1:
+        st.markdown("**How much, by category**")
+        base = alt.Chart(data).encode(
+            x=alt.X("Category:N", sort=order, title=None, axis=alt.Axis(labelAngle=-30, labelLimit=140)),
+            y=alt.Y("Spent:Q", title=None, axis=alt.Axis(format="$,.0f", grid=True, gridOpacity=0.3)))
+        bars = base.mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4, size=34).encode(color=color, tooltip=tip)
+        text = base.mark_text(dy=-8, fontSize=12, color="#191919").encode(text="Label:N")
+        st.altair_chart((bars + text).properties(height=320), width="stretch")
+    with c2:
+        st.markdown("**What share, by category**")
+        ring = alt.Chart(data).mark_arc(innerRadius=60, outerRadius=115, stroke="#ffffff", strokeWidth=2).encode(
+            theta=alt.Theta("Spent:Q", stack=True), color=color, order=alt.Order("Spent:Q", sort="descending"),
+            tooltip=tip)
+        middle = alt.Chart(alt.Data(values=[{"t": M.fmt(r.spent)}])).mark_text(fontSize=18, fontWeight="bold",
+                                                                                  color="#191919").encode(text="t:N")
+        st.altair_chart((ring + middle).properties(height=260), width="stretch")
+        # the legend doubles as the labels: colour swatch, name, amount and percentage
+        for row in rows:
+            st.markdown(f"<span style='color:{row['Color']}'>■</span> {row['Category']} · **{row['Amount']}** · "
+                        f"{row['Share']}", unsafe_allow_html=True)
 
 
 def buy_budgets(cats: dict) -> None:
