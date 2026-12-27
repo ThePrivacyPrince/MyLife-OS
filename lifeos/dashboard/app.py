@@ -55,6 +55,10 @@ from lifeos.services import weekly as W
 from lifeos.services import weekbuilder as WB
 from lifeos.services import purchases as PU
 from lifeos.services import governance as GV
+from lifeos.services import gate as GT
+from lifeos.services import risks as RK
+from lifeos.engines import gate as GTE
+from lifeos.engines import risk as RKE
 from lifeos.engines import governance as GVE
 from lifeos.engines import purchases as PUE
 from lifeos.services import recurring as R
@@ -1210,6 +1214,19 @@ def page_governance() -> None:
                  "protect sleep, cash and family first.")
     runway_panel()
     health_alert("gv_h")
+    _now = _now_local()
+    _open = GT.open_reviews(s)
+    if _open:
+        _ready = [g for g in _open if GT.check(s, g.id, _now).can_approve]
+        st.info(f"🧊 Miami Gate: {len(_open)} decision(s) cooling" + (f", **{len(_ready)} ready to decide**" if _ready else "")
+                + " - Miami Gate page")
+    _rf = RK.flags(s, day)
+    _fire = sum(1 for f in _rf.values() if any("early warning" in x for x in f))
+    if _rf:
+        st.caption(f"⚠️ Risk register: {len(_rf)} risk(s) need attention" + (f" · 🚨 {_fire} early warning(s) firing" if _fire else ""))
+    _vd = RK.verify_due(s, day)
+    if _vd:
+        st.caption(f"🔁 {len(_vd)} CAPA(s) ready to verify - did the control hold? - CAPA page")
     st.subheader("Key risk indicators")
     cols = st.columns(2)
     for i, k in enumerate(ks):
@@ -1240,12 +1257,199 @@ def page_constitution() -> None:
                 lambda s, t_=text: PR.import_text(s, t_, day), "Constitution loaded - core Articles are sealed"))
 
 
+def _opt_amt(x) -> str:
+    return "-" if x is None else M.fmt(x)
+
+
+def gate_card(g) -> None:
+    now = _now_local()
+    c = GT.check(s, g.id, now)
+    k = f"gt{g.id}"
+    bits = [GTE.KINDS[g.kind], GTE.PURPOSES[g.purpose].split(" (")[0]]
+    if g.amount is not None:
+        bits.append(M.fmt(g.amount))
+    if g.monthly is not None:
+        bits.append(f"{M.fmt(g.monthly)}/month")
+    if g.hours_week is not None:
+        bits.append(f"{g.hours_week} h/week")
+    st.markdown(f"**{g.title}** · " + " · ".join(bits))
+    st.caption(f"Logged {g.opened_at:%a %b %d %H:%M} feeling {GTE.EMOTIONS[g.emotion]} · window: {g.window_reason} · "
+               f"ends {g.wait_until:%a %b %d %H:%M} · mode then: {GVE.MODES[g.mode_at_open][0]}")
+    for b in c.blockers:
+        st.markdown(f"- {b}")
+    with st.expander("Stress test & integrity"):
+        for q, label in GTE.STRESS_TEST.items():
+            st.text_area(label, value=getattr(g, q), key=f"{k}_{q}", height=68)
+        st.checkbox("Integrity: nothing about this cuts a corner on my character (Article X)",
+                    value=bool(g.integrity_ok), key=f"{k}_int")
+        st.button("Save answers", key=f"{k}_save", on_click=act, args=(lambda s: GT.answer(
+            s, g.id, integrity_ok=val(f"{k}_int"), **{q: val(f"{k}_{q}", "") for q in GTE.STRESS_TEST}), "Saved"))
+    a, b, c2 = st.columns([1, 2, 1])
+    a.button("✅ Approve", key=f"{k}_ok", type="primary", disabled=not c.can_approve, on_click=act,
+             args=(lambda s: GT.decide(s, g.id, "approve", _now_local()), "Approved - with eyes open"))
+    b.text_input("Reason (to reject or withdraw)", key=f"{k}_why", label_visibility="collapsed",
+                 placeholder="Why not (needed to reject or withdraw)")
+    with c2:
+        st.button("Reject", key=f"{k}_no", on_click=act,
+                  args=(lambda s: GT.decide(s, g.id, "reject", _now_local(), val(f"{k}_why", "")), "Rejected - restraint is power"))
+        st.button("Withdraw", key=f"{k}_wd", on_click=act,
+                  args=(lambda s: GT.decide(s, g.id, "withdraw", _now_local(), val(f"{k}_why", "")), "Withdrawn"))
+
+
+def page_gate() -> None:
+    st.title("🧊 Miami Gate")
+    st.caption("Friction in front of irreversible decisions. Anything $250+, $50+/month, or a project over 3 h/week "
+               "waits out a restraint window (24 h, or 72 h if you're not calm, it's $1,000+, or it's a project or "
+               "business spend), passes a stress test and an integrity check, and must fit your mode. There's no "
+               "override for the window - true power is restraint.")
+    rw = GV.runway(s, day)
+    st.markdown(f"**{GVE.MODES[rw.mode][0]}** - {GVE.MODES[rw.mode][1]}")
+    with st.expander("➕ Put a decision through the gate", expanded=not GT.open_reviews(s)):
+        c = st.columns([3, 2, 2])
+        c[0].text_input("The decision", key="gtn_t", placeholder="e.g. Buy a second jet ski")
+        c[1].selectbox("Kind", list(GTE.KINDS), format_func=GTE.KINDS.get, key="gtn_k")
+        c[2].selectbox("Purpose", list(GTE.PURPOSES), format_func=GTE.PURPOSES.get, key="gtn_p")
+        d = st.columns(4)
+        d[0].text_input("One-time ($)", key="gtn_a")
+        d[1].text_input("Per month ($)", key="gtn_m")
+        d[2].text_input("Hours a week", key="gtn_h")
+        d[3].checkbox("Brings recurring revenue", key="gtn_r")
+        st.selectbox("How do I feel right now? (honest - it sets the window)", list(GTE.EMOTIONS), index=None,
+                     format_func=GTE.EMOTIONS.get, key="gtn_e", placeholder="Choose one")
+        if not GTE.needs_gate(*(GT._amt(val(x)) if (val(x) or "").strip() else None for x in ("gtn_a", "gtn_m")),
+                              GT._hours(val("gtn_h")) if (val("gtn_h") or "").strip() else None):
+            st.caption("Below every threshold - the gate is optional, but you can still use it.")
+        st.button("Start the restraint window", key="gtn_ok", type="primary", on_click=act, args=(lambda s: GT.open_review(
+            s, title=val("gtn_t", ""), kind=val("gtn_k"), purpose=val("gtn_p"), emotion=val("gtn_e") or "",
+            now=_now_local(), amount=val("gtn_a"), monthly=val("gtn_m"), hours_week=val("gtn_h"),
+            revenue=bool(val("gtn_r"))), "In the gate 🧊 - come back when the window ends"))
+    for g in GT.open_reviews(s):
+        with st.container(border=True):
+            gate_card(g)
+    closed = GT.closed_reviews(s)
+    if closed:
+        with st.expander(f"Decided ({len(closed)})"):
+            for g in closed:
+                icon = {"approved": "✅", "rejected": "⛔", "withdrawn": "↩️"}[g.status]
+                st.markdown(f"{icon} **{g.title}** · {g.status} {g.decided_at:%b %d} in {GVE.MODES[g.mode_at_decision or 'unknown'][0]}"
+                            + (f" - {g.reason}" if g.reason else ""))
+
+
+def page_risks() -> None:
+    st.title("⚠️ Personal risk register")
+    st.caption("Likelihood × impact (1-5 each), before and after your controls. 🔴 15+ · 🟠 8-14 · 🟢 under 8. Tie a risk "
+               "to a KRI and it lights up when that early warning fires. Each risk is reviewed every 90 days.")
+    fl = RK.flags(s, day)
+    rows = RK.register(s)
+    if rows:
+        table = []
+        for r in rows:
+            inh, res = RKE.score(r.likelihood, r.impact), RKE.score(r.residual_likelihood, r.residual_impact)
+            table.append({"Risk": r.title, "Domain": RKE.DOMAINS[r.domain],
+                          "Inherent": "-" if inh is None else f"{GVE.DOT[RKE.rating(inh)]} {inh}",
+                          "Residual": "-" if res is None else f"{GVE.DOT[RKE.rating(res)]} {res}",
+                          "Early warning": GVE.CONTROL_NAMES.get(r.kri, "-") if r.kri else "-",
+                          "Review": f"{r.review_on:%b %d}" if r.review_on else "-",
+                          "Needs attention": "; ".join(fl.get(r.id, [])) or "-"})
+        st.dataframe(table, hide_index=True, width="stretch")
+    else:
+        st.caption("No risks yet. Add one below, or import your private list.")
+    kris = [None, "runway", "savings", "sleep", "family", "commitments", "creative", "income"]
+    for r in rows:
+        k = f"rk{r.id}"
+        with st.expander(f"{r.title}"):
+            if r.cause:
+                st.caption(f"Cause / trigger: {r.cause}")
+            a = st.columns(4)
+            sc = [None, 1, 2, 3, 4, 5]
+            fmt = lambda x: "-" if x is None else str(x)
+            a[0].selectbox("Likelihood", sc, index=sc.index(r.likelihood), key=f"{k}_l", format_func=fmt)
+            a[1].selectbox("Impact", sc, index=sc.index(r.impact), key=f"{k}_i", format_func=fmt)
+            a[2].selectbox("After controls: likelihood", sc, index=sc.index(r.residual_likelihood), key=f"{k}_rl", format_func=fmt)
+            a[3].selectbox("After controls: impact", sc, index=sc.index(r.residual_impact), key=f"{k}_ri", format_func=fmt)
+            st.text_area("Controls", value=r.controls, key=f"{k}_c", height=68)
+            st.selectbox("Early-warning KRI", kris, index=kris.index(r.kri) if r.kri in kris else 0, key=f"{k}_k",
+                         format_func=lambda x: "none" if x is None else GVE.CONTROL_NAMES[x])
+            b = st.columns(3)
+            b[0].button("Save", key=f"{k}_s", on_click=act, args=(lambda s, r=r, k=k: RK.edit(
+                s, r.id, likelihood=val(f"{k}_l"), impact=val(f"{k}_i"), residual_likelihood=val(f"{k}_rl"),
+                residual_impact=val(f"{k}_ri"), controls=val(f"{k}_c", ""), kri=val(f"{k}_k")), "Risk updated"))
+            b[1].button("✔ Reviewed", key=f"{k}_rv", on_click=act,
+                        args=(lambda s, r=r: RK.review(s, r.id, day), "Reviewed - next review in 90 days"))
+            b[2].text_input("Close: why", key=f"{k}_why", label_visibility="collapsed", placeholder="Close it: why?")
+            st.button("Close this risk", key=f"{k}_x", on_click=act,
+                      args=(lambda s, r=r, k=k: RK.close(s, r.id, val(f"{k}_why", "")), "Closed"))
+    with st.expander("➕ Add a risk"):
+        c = st.columns([3, 2])
+        c[0].text_input("Risk", key="rkn_t", placeholder="e.g. Runway collapses after a contract ends")
+        c[1].selectbox("Domain", list(RKE.DOMAINS), format_func=RKE.DOMAINS.get, key="rkn_d")
+        st.text_input("Cause / trigger", key="rkn_c")
+        d = st.columns(3)
+        d[0].selectbox("Likelihood", [None, 1, 2, 3, 4, 5], key="rkn_l", format_func=lambda x: "-" if x is None else str(x))
+        d[1].selectbox("Impact", [None, 1, 2, 3, 4, 5], key="rkn_i", format_func=lambda x: "-" if x is None else str(x))
+        d[2].selectbox("Early-warning KRI", kris, key="rkn_k", format_func=lambda x: "none" if x is None else GVE.CONTROL_NAMES[x])
+        st.button("Add risk", key="rkn_ok", type="primary", on_click=act, args=(lambda s: RK.add(
+            s, title=val("rkn_t", ""), domain=val("rkn_d"), today=day, cause=val("rkn_c", ""), likelihood=val("rkn_l"),
+            impact=val("rkn_i"), kri=val("rkn_k")), "Risk added"))
+    with st.expander("📥 Import risks (private .yaml)"):
+        up = st.file_uploader("Risk file (.yaml)", type=["yaml", "yml", "txt"], key="rk_up")
+        if up is not None:
+            text = up.getvalue().decode("utf-8")
+            st.button("Import", key="rk_imp", type="primary", on_click=act,
+                      args=(lambda s, t_=text: RK.import_text(s, t_, day), "Risks imported"))
+
+
+def page_capa() -> None:
+    st.title("🔧 Post-mortem & CAPA")
+    st.caption("When something goes wrong, turn it into a control - facts first, no shame (Article XIV). Your part, "
+               "the root cause and the upgrade are required (Articles V and IX). The upgrade becomes a task here; 30 "
+               "days after it's done you check that it held.")
+    with st.expander("➕ Run a post-mortem", expanded=not RK.capa_rows(s)):
+        st.text_input("What to call it", key="ca_t", placeholder="e.g. Impulse buy after a bad day")
+        st.text_area("1. What happened - facts only", key="ca_i", height=68)
+        c = st.columns(2)
+        c[0].text_area("2a. My contribution - inside my control", key="ca_m", height=68)
+        c[1].text_area("2b. Outside my control", key="ca_o", height=68)
+        st.text_area("3. Root cause - which principle or boundary failed?", key="ca_r", height=68)
+        st.text_area("4. Control upgrade - the rule, automation or threshold that changes", key="ca_u", height=68)
+        d = st.columns(2)
+        d[0].selectbox("Article it touches", [None] + GVE.ROMAN, key="ca_a",
+                       format_func=lambda x: "-" if x is None else f"Article {x}")
+        risks = RK.register(s)
+        d[1].selectbox("Risk it relates to", [None] + [r.id for r in risks], key="ca_k",
+                       format_func=lambda i: "-" if i is None else next(r.title for r in risks if r.id == i))
+        st.button("Open the CAPA", key="ca_ok", type="primary", on_click=act, args=(lambda s: RK.open_capa(
+            s, title=val("ca_t", ""), incident=val("ca_i", ""), mine=val("ca_m", ""), outside=val("ca_o", ""),
+            root_cause=val("ca_r", ""), control_upgrade=val("ca_u", ""), article=val("ca_a"), risk_id=val("ca_k"),
+            today=day), "CAPA opened - the control upgrade is a task in Governance"))
+    due = {c.id for c in RK.verify_due(s, day)}
+    for c in RK.capa_rows(s):
+        stage = RK.capa_stage(c)
+        icon = {"open": "🔧", "implemented": "🛠️", "verified": "✅"}[stage]
+        with st.container(border=True):
+            st.markdown(f"{icon} **{c.title}** · {stage} · opened {c.opened_on:%b %d}"
+                        + (f" · Article {c.article}" if c.article else ""))
+            st.caption(f"Root cause: {c.root_cause} · Upgrade: {c.control_upgrade}")
+            if c.verify_note:
+                st.caption(c.verify_note)
+            if c.id in due:
+                k = f"cav{c.id}"
+                st.text_input("Did it hold? What did you see?", key=f"{k}_n")
+                a, b = st.columns(2)
+                a.button("✅ It held", key=f"{k}_y", on_click=act,
+                         args=(lambda s, c=c, k=k: RK.verify(s, c.id, day, True, val(f"{k}_n", "")), "Verified ✅"))
+                b.button("It didn't - reopen", key=f"{k}_x", on_click=act,
+                         args=(lambda s, c=c, k=k: RK.verify(s, c.id, day, False, val(f"{k}_n", "")),
+                               "Reopened with a new upgrade task"))
+
+
 # ================================================================== Buy list
 BL_PERIODS = {"day": "Day", "week": "Week", "month": "Month", "quarter": "Quarter", "year": "Year"}
 
 
-def _bl_bought(pid: int, amount, when: dt.date, note: str = "") -> None:
-    act(lambda s: PU.bought(s, pid, amount, today=day, day=when, note=note), "Checked off ✅ - spending recorded")
+def _bl_bought(pid: int, amount, when: dt.date, note: str = "", override: str = "") -> None:
+    act(lambda s: PU.bought(s, pid, amount, today=day, day=when, note=note, override_reason=override),
+        "Checked off ✅ - spending recorded")
 
 
 def buy_item(p, r: TR.Tiered, cats: dict) -> None:
@@ -1257,7 +1461,10 @@ def buy_item(p, r: TR.Tiered, cats: dict) -> None:
         due = (f" · :red[**overdue** since {t.due_date:%b %d}]" if t.due_date < day else f" · due {t.due_date:%a %b %d}")
     c = st.columns([7, 2])
     c[0].markdown(f"**{t.title}** · {price}{due}  \n{cats[p.category]}" + (f" · {p.where}" if p.where else ""))
-    c[1].button("✅ Bought", key=f"{k}_quick", disabled=p.price is None, width="stretch",
+    frozen = PU.frozen(s, p.id, day)
+    if frozen:
+        c[0].caption(frozen + " - see 🛡️ Governance")
+    c[1].button("✅ Bought", key=f"{k}_quick", disabled=p.price is None or bool(frozen), width="stretch",
                 help="Bought at the expected price, today. Different amount or day? Use More.",
                 on_click=_bl_bought, args=(p.id, p.price, day))
     rule = PU.wait_needed(s, p.id, day)
@@ -1274,7 +1481,9 @@ def buy_item(p, r: TR.Tiered, cats: dict) -> None:
         amt = a.text_input("What it cost ($)", value="" if p.price is None else f"{p.price}", key=f"{k}_amt")
         when = b.date_input("Day you paid", value=day, max_value=day, key=f"{k}_day")
         note = st.text_input("Note (optional)", key=f"{k}_note")
-        st.button("✅ Check it off", key=f"{k}_ok", type="primary", on_click=_bl_bought, args=(p.id, amt, when, note))
+        ovr = st.text_input("Bought it anyway? Why (needed while it's frozen)", key=f"{k}_ovr") if frozen else ""
+        st.button("✅ Check it off", key=f"{k}_ok", type="primary", on_click=_bl_bought,
+                  args=(p.id, amt, when, note, ovr))
         st.divider()
         e1, e2, e3 = st.columns(3)
         nprice = e1.text_input("Expected price ($, blank = not known)", value="" if p.price is None else f"{p.price}",
@@ -5960,7 +6169,7 @@ def page_review() -> None:
         lambda s: save_review(s, day, val("rv_note", "")), "Review saved"))
 
 
-ROUTES = {"Today": page_today, "Lessons": page_lessons, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Ventures": page_ventures, "Principles": page_principles, "Money": page_money, "Buy list": page_buy_list, "Constitution": page_constitution, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
+ROUTES = {"Today": page_today, "Lessons": page_lessons, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Ventures": page_ventures, "Principles": page_principles, "Money": page_money, "Buy list": page_buy_list, "Constitution": page_constitution, "Miami Gate": page_gate, "Risk register": page_risks, "CAPA": page_capa, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
  "Review": page_review}
 if page == "Home":
     page_home(ws)

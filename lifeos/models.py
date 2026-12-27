@@ -1242,3 +1242,86 @@ class FamilyBlockLog(Base):
     status: Mapped[str] = mapped_column(String(12))       # kept | rescheduled | missed
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class GateReview(Base):
+    """The Miami Gate: one consequential decision, its restraint window, stress test and outcome. Never deleted."""
+
+    __tablename__ = "gate_reviews"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(12))            # purchase | recurring | project | capex
+    purpose: Mapped[str] = mapped_column(String(8))          # need | debt | growth | want
+    emotion: Mapped[str] = mapped_column(String(12))         # how you felt when you logged it
+    amount: Mapped[Decimal | None] = mapped_column(DecimalText)
+    monthly: Mapped[Decimal | None] = mapped_column(DecimalText)
+    hours_week: Mapped[Decimal | None] = mapped_column(DecimalText)
+    revenue: Mapped[bool] = mapped_column(Boolean, default=False)   # brings recurring revenue
+    workspace: Mapped[str | None] = mapped_column(String(20))
+    purchase_id: Mapped[int | None] = mapped_column(ForeignKey("purchases.id"))
+    worst_case: Mapped[str] = mapped_column(Text, default="")
+    opportunity_cost: Mapped[str] = mapped_column(Text, default="")
+    infrastructure: Mapped[str] = mapped_column(Text, default="")
+    ego_check: Mapped[str] = mapped_column(Text, default="")
+    integrity_ok: Mapped[bool | None] = mapped_column(Boolean)
+    opened_at: Mapped[dt.datetime] = mapped_column(DateTime)
+    wait_until: Mapped[dt.datetime] = mapped_column(DateTime)
+    window_reason: Mapped[str] = mapped_column(String(120), default="")
+    mode_at_open: Mapped[str] = mapped_column(String(8), default="unknown")
+    status: Mapped[str] = mapped_column(String(10), default="cooling")   # cooling | approved | rejected | withdrawn
+    decided_at: Mapped[dt.datetime | None] = mapped_column(DateTime)
+    mode_at_decision: Mapped[str | None] = mapped_column(String(8))
+    reason: Mapped[str] = mapped_column(Text, default="")
+
+
+class LifeRisk(Base):
+    """A risk in your personal risk register: likelihood x impact before and after controls."""
+
+    __tablename__ = "life_risks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    domain: Mapped[str] = mapped_column(String(16))
+    cause: Mapped[str] = mapped_column(Text, default="")             # trigger / what history says causes it
+    likelihood: Mapped[int | None] = mapped_column(Integer)
+    impact: Mapped[int | None] = mapped_column(Integer)
+    controls: Mapped[str] = mapped_column(Text, default="")
+    residual_likelihood: Mapped[int | None] = mapped_column(Integer)
+    residual_impact: Mapped[int | None] = mapped_column(Integer)
+    kri: Mapped[str | None] = mapped_column(String(16))              # the KRI that warns early
+    review_on: Mapped[dt.date | None] = mapped_column(Date)
+    last_reviewed: Mapped[dt.date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(8), default="open")   # open | closed
+    created_on: Mapped[dt.date] = mapped_column(Date)
+
+
+class RiskEvent(Base):
+    """Append-only history of the risk register."""
+
+    __tablename__ = "risk_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    risk_id: Mapped[int] = mapped_column(ForeignKey("life_risks.id"))
+    event: Mapped[str] = mapped_column(String(16))
+    from_value: Mapped[str | None] = mapped_column(String(200))
+    to_value: Mapped[str | None] = mapped_column(String(200))
+    reason: Mapped[str] = mapped_column(Text, default="")
+    at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Capa(Base):
+    """Post-mortem and corrective & preventive action: a setback turned into a control upgrade."""
+
+    __tablename__ = "capas"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    opened_on: Mapped[dt.date] = mapped_column(Date)
+    title: Mapped[str] = mapped_column(String(200))
+    incident: Mapped[str] = mapped_column(Text)          # facts only
+    mine: Mapped[str] = mapped_column(Text)              # within my control (Article V)
+    outside: Mapped[str] = mapped_column(Text, default="")
+    root_cause: Mapped[str] = mapped_column(Text)
+    article: Mapped[str | None] = mapped_column(String(5))
+    control_upgrade: Mapped[str] = mapped_column(Text)
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"))
+    risk_id: Mapped[int | None] = mapped_column(ForeignKey("life_risks.id"))
+    verified_on: Mapped[dt.date | None] = mapped_column(Date)
+    verify_note: Mapped[str] = mapped_column(Text, default="")
+    task: Mapped[Task | None] = relationship()

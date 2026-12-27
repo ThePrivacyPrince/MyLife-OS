@@ -84,7 +84,7 @@ def test_buy06_report_by_category_tier_and_period(s):
     feb = dt.date(2027, 2, 10)
     a = PU.add(s, title="Contacts", category="health", price="180", today=feb, consequence="severe")
     PU.bought(s, a.id, "175", today=feb)
-    b = PU.add(s, title="Glasses", category="health", price="300", today=feb)
+    b = PU.add(s, title="Glasses", category="health", price="300", today=feb, gate=False)
     PU.bought(s, b.id, "300", today=feb, day=dt.date(2027, 1, 20))             # last month
     PU.log_unplanned(s, title="Takeout", amount="40", category="fun", today=feb)
     PU.add(s, title="Trailer tags", category="biz_b", price="120", today=feb, due=dt.date(2027, 2, 25))

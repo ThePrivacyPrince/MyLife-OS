@@ -25,7 +25,7 @@ LIFE = "life"
 
 WORKSPACES: dict[str, Workspace] = {w.key: w for w in [
     Workspace(HOME, "☀️", "Today", ("Today",), blurb="Only today's one task, the Critical and High tiers, and your schedule."),
-    Workspace("gov", "🛡️", "Governance", ("Home", "Constitution"),
+    Workspace("gov", "🛡️", "Governance", ("Home", "Constitution", "Miami Gate", "Risk register", "CAPA"),
               blurb="Your second line of defense: runway, KRIs, the Constitution and the controls that enforce it."),
     Workspace("work", "💼", "Work", ("Home", "Lessons", "Ventures"),
               blurb="Your main engagement. Work items only."),

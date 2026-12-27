@@ -13,7 +13,7 @@ def go(at, page):
     return at.sidebar.radio(key=f"nav_{w}").set_value(page).run()
 
 
-PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Principles", "Decisions", "Ventures", "Money", "Buy list", "Constitution", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
+PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Principles", "Decisions", "Ventures", "Money", "Buy list", "Constitution", "Miami Gate", "Risk register", "CAPA", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
 
 
 @pytest.fixture
@@ -748,4 +748,29 @@ def test_int43_governance_dashboard_check_in_and_constitution(seeded_db):
     assert any("Article VII" in m.value for m in at.markdown)
     go(at, "Today")
     assert any("Amber mode" in m.value for m in list(at.caption) + list(at.warning) + list(at.error)), "the mode shows on Today"
+    assert not at.exception, at.exception
+
+
+def test_int44_gate_risks_and_capa_pages(seeded_db):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    go(at, "Miami Gate")
+    at.text_input(key="gtn_t").input("Second jet ski")
+    at.text_input(key="gtn_a").input("6500")
+    at.selectbox(key="gtn_e").set_value("excited")
+    at.button(key="gtn_ok").click().run()
+    assert any("In the gate" in x.value for x in at.success), [e.value for e in at.error]
+    assert any("Restraint window" in m.value for m in at.markdown)
+    go(at, "Risk register")
+    at.text_input(key="rkn_t").input("Overextension")
+    at.selectbox(key="rkn_l").set_value(4)
+    at.selectbox(key="rkn_i").set_value(4)
+    at.button(key="rkn_ok").click().run()
+    assert any("Risk added" in x.value for x in at.success), [e.value for e in at.error]
+    go(at, "CAPA")
+    for k, v in {"ca_t": "Impulse buy", "ca_i": "Bought shoes", "ca_m": "Skipped the wait",
+                 "ca_r": "Temporary emotion", "ca_u": "Wait 24 h over $40"}.items():
+        (at.text_input(key=k) if k == "ca_t" else at.text_area(key=k)).input(v)
+    at.button(key="ca_ok").click().run()
+    assert any("CAPA opened" in x.value for x in at.success), [e.value for e in at.error]
     assert not at.exception, at.exception

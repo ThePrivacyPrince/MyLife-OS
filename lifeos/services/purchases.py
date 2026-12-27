@@ -139,7 +139,8 @@ def wait_needed(s: Session, pid: int, today: dt.date) -> str | None:
 # ---------------------------------------------------------------- writing
 def add(s: Session, *, title: str, category: str, today: dt.date, price=None, consequence: str | None = None,
         due: dt.date | None = None, scheduled: dt.date | None = None, priority: int = 2, where: str = "",
-        notes: str = "", minutes: int | None = DEFAULT_MINUTES, workspace: str | None = None) -> Purchase:
+        notes: str = "", minutes: int | None = DEFAULT_MINUTES, workspace: str | None = None, gate: bool = True,
+        now: dt.datetime | None = None, emotion: str = "calm") -> Purchase:
     """Put something on the buy list. Its task lands in the category's workspace unless you choose another."""
     cat = _category(category)
     amt = _price(price)
@@ -156,6 +157,8 @@ def add(s: Session, *, title: str, category: str, today: dt.date, price=None, co
     p = Purchase(task_id=t.id, category=cat, price=amt, where=where.strip()[:120], created_on=today)
     s.add(p)
     s.flush()
+    if gate and needs_gate(s, p, today):
+        open_gate(s, p.id, now or dt.datetime.combine(today, dt.time(12)), emotion=emotion)
     return p
 
 
@@ -168,6 +171,8 @@ def edit(s: Session, pid: int, *, price=..., category: str | None = None, where:
         if amt != p.price:
             T.log(s, p.task, EventType.EDITED, frm=f"price={p.price}", to=f"price={amt}")
             p.price, changed = amt, True
+            if status_of(p) == "open" and needs_gate(s, p, p.created_on):
+                open_gate(s, p.id, dt.datetime.now())
     if category is not None and _category(category) != p.category:
         T.log(s, p.task, EventType.EDITED, frm=f"category={p.category}", to=f"category={category}")
         p.category, changed = category, True
@@ -183,10 +188,36 @@ def frozen(s: Session, pid: int, today: dt.date) -> str | None:
     """Why this purchase is frozen right now, or None. Red mode freezes wants (Moderate/Low); an open Miami Gate
     review must be approved first."""
     from lifeos.services import governance as GV
+    from lifeos.services import gate as GT
     p = get(s, pid)
     if p.planned and GV.current_mode(s, today) == "red" and FA.tier_of(s, p.task, today).tier not in E.NEEDS:
         return "🔴 Red mode: runway under 3 months, so wants are frozen (Article VIII)"
+    g = GT.for_purchase(s, pid) if p.planned else None
+    if g is not None and g.status == "cooling":
+        return f"🧊 Miami Gate: '{g.title}' isn't approved yet (window ends {g.wait_until:%a %b %d %H:%M})"
     return None
+
+
+def needs_gate(s: Session, p: Purchase, today: dt.date) -> bool:
+    """$250+ and either a want (Moderate/Low) or a business spend - the Miami Gate reviews it before you buy."""
+    from lifeos.engines import gate as GE
+    if p.price is None or p.price < GE.ONE_TIME_LIMIT:
+        return False
+    return FA.tier_of(s, p.task, today).tier not in E.NEEDS or p.category in ("biz_a", "biz_b")
+
+
+def open_gate(s: Session, pid: int, now: dt.datetime, emotion: str = "calm"):
+    """Send a purchase through the Miami Gate (once). Business wants are capex; everything else is a purchase."""
+    from lifeos.services import gate as GT
+    p = get(s, pid)
+    existing = GT.for_purchase(s, pid)
+    if existing is not None and existing.status in ("cooling", "approved"):
+        return existing
+    need = FA.tier_of(s, p.task, now.date()).tier in E.NEEDS
+    biz = p.category in ("biz_a", "biz_b")
+    return GT.open_review(s, title=p.task.title, kind="capex" if biz and not need else "purchase",
+                          purpose="need" if need else ("growth" if biz else "want"), emotion=emotion, now=now,
+                          amount=p.price, workspace=FA.of_task(p.task), purchase_id=p.id)
 
 
 def bought(s: Session, pid: int, amount, *, today: dt.date, day: dt.date | None = None, note: str = "",
@@ -218,7 +249,7 @@ def log_unplanned(s: Session, *, title: str, amount, category: str, today: dt.da
     """Something you bought that wasn't on the list. Logged so the spending picture is complete - and so the
     monitoring can show how much of your spending was unplanned."""
     p = add(s, title=title, category=category, today=today, consequence=consequence, where=where, notes=note,
-            minutes=None)
+            minutes=None, gate=False)
     p.planned = False
     return bought(s, p.id, amount, today=today, day=day, note=note or "Not on the list")
 

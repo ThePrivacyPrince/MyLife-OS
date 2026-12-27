@@ -64,4 +64,58 @@ the task with the reason.
   private .yaml as sealed core principles.
 - **Articles not loaded yet** show as missing, never made up.
 
-Tests: `tests/unit/test_governance.py` (GOV-01..09), `test_int43`.
+## Phase 2 - Governance
+
+### 🧊 Miami Gate (decision governance and cooling-off)
+**What goes through:** a one-time spend of **$250+**, a recurring commitment of **$50+/month**, or a project
+needing **more than 3 h/week**.
+
+1. **Log it** with its kind, purpose (need, debt, growth or want), the amounts, and **how you feel right now**.
+2. **The restraint window** is fixed when you log it, and there's **no override**:
+   - **24 hours** by default.
+   - **72 hours** if you weren't calm, it's $1,000+, or it's a project or business spend (Article IV).
+3. **Before it can be approved**, it needs:
+   - **the stress test:** worst case for your runway · opportunity cost · cash/time/energy · would you still
+     want it if nobody knew?
+   - **the integrity check** (Article X)
+   - **your mode must allow it:**
+
+     | Mode | What can pass |
+     |---|---|
+     | 🔴 Red | needs and debt payoff only |
+     | 🟠 Amber | adds growth that brings recurring revenue |
+     | 🟢 Green | anything that passes the stress test |
+     | ⚪ Unknown | needs and debt only, until you enter your runway |
+4. **Decide:** approve, reject or withdraw. Rejecting or withdrawing needs a reason. The mode at the moment
+   you decided is kept, and nothing is deleted.
+
+**Buy list link:** a Buy list item of $250+ goes through the gate automatically if it's a want
+(Moderate/Low) or a business spend. You can't check it off until the gate approves it, unless you record
+that you bought it anyway, with a reason. Rejecting a want drops it, and its price counts toward *Kept by
+not buying*.
+
+### ⚠️ Personal risk register
+- **Scores:** likelihood × impact (1-5 each), before and after your controls: 🔴 15+ · 🟠 8-14 · 🟢 under 8.
+  Scoring a risk worse after controls than before is refused.
+- **Linking a KRI:** the risk flags **🚨 early warning firing** whenever that KRI is red.
+- **Reviews:** every 90 days. A risk is also flagged when it has no controls written, or its residual
+  score is missing.
+- **Changes** are logged in `risk_events`, which is append-only.
+- **Import:** load a private `.yaml` (`risks:` with title, domain, cause, likelihood, impact, controls, kri).
+  Titles you already have are skipped.
+
+### 🔧 Post-mortem & CAPA
+After a setback, record four things, all required:
+1. what happened (facts)
+2. your contribution vs what was outside your control
+3. the root cause (which principle or boundary failed)
+4. the control upgrade
+
+**What happens next:**
+- **The upgrade** becomes a task in the Governance workspace, tiered High, due in 14 days.
+- **30 days after it's done,** you check whether it **held**.
+- **If it held,** the CAPA is closed as verified.
+- **If it didn't,** the CAPA reopens with a new, more urgent task.
+
+Tests: `tests/unit/test_governance.py` (GOV-01..09), `tests/unit/test_gate_risks.py` (GATE-01..06, RISK-01..03,
+CAPA-01..02), `test_int43`, `test_int44`.
