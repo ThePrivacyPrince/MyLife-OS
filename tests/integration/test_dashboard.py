@@ -13,7 +13,7 @@ def go(at, page):
     return at.sidebar.radio(key=f"nav_{w}").set_value(page).run()
 
 
-PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Principles", "Decisions", "Ventures", "Money", "Buy list", "Constitution", "Miami Gate", "Risk register", "CAPA", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
+PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Principles", "Decisions", "Ventures", "Money", "Buy list", "Constitution", "Miami Gate", "Risk register", "CAPA", "Capacity", "Audit", "Partner", "Legacy", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
 
 
 @pytest.fixture
@@ -773,4 +773,27 @@ def test_int44_gate_risks_and_capa_pages(seeded_db):
         (at.text_input(key=k) if k == "ca_t" else at.text_area(key=k)).input(v)
     at.button(key="ca_ok").click().run()
     assert any("CAPA opened" in x.value for x in at.success), [e.value for e in at.error]
+    assert not at.exception, at.exception
+
+
+def test_int45_capacity_audit_partner_and_legacy(seeded_db):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    go(at, "Capacity")
+    at.text_input(key="cyn_t").input("Coaching offer")
+    at.text_input(key="cyn_h").input("4")
+    at.button(key="cyn_ok").click().run()
+    assert any("Started" in x.value for x in at.success), [e.value for e in at.error]
+    go(at, "Audit")
+    assert any("Article VII" in m.value for m in at.markdown)
+    at.button(key="au_ok").click().run()
+    assert any("Audit saved" in x.value for x in at.success), [e.value for e in at.error]
+    go(at, "Partner")
+    at.text_area(key="pa_q").input("I'm pissed and want to prove them wrong by buying a $5,000 boat").run()
+    assert any("bear case" in m.value for m in at.markdown) and at.warning
+    go(at, "Legacy")
+    at.text_input(key="lt_t").input("On patience")
+    at.text_area(key="lt_x").input("Restraint is power.")
+    at.button(key="lt_ok").click().run()
+    assert any("vault" in x.value for x in at.success), [e.value for e in at.error]
     assert not at.exception, at.exception

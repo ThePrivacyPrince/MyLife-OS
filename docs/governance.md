@@ -117,5 +117,57 @@ After a setback, record four things, all required:
 - **If it held,** the CAPA is closed as verified.
 - **If it didn't,** the CAPA reopens with a new, more urgent task.
 
+## Phase 3 - Capacity, legacy, audits and the partner
+
+### ⚡ Capacity & the WIP limit
+- **Capacity:** set the hours you really have each week (after sleep, your job and the basics). Until you
+  do, it stays unknown.
+- **Load:** the larger of two numbers, either the hours your active initiatives need or the hours on this
+  week's plan.
+- **Capacity KRI:** 🟢 up to 85% of capacity · 🟠 up to 100% · 🔴 over.
+- **WIP limit:** **at most 3 active strategic initiatives**. To start a 4th, you choose one to pause, drop
+  or finish.
+  - Pausing or dropping one needs a reason.
+  - Every status change stays in the initiative's history.
+- **Miami Gate check:** a *project* also can't be approved while you're at the limit, or if it needs more
+  hours than you have left.
+
+### 🌱 Legacy (Family workspace)
+- **Presence:** logged unplugged time and milestones, plus kept protected family blocks, in hours over
+  30 days.
+- **Provision:** savings for him and lessons to teach.
+- **Warning:** provision with zero presence quotes Article VII.
+- **Letter vault:** letters to your son, kept on this computer and downloadable as Markdown.
+- **His name** is a private setting. Until you set it, the app says "my son".
+
+### 📋 Personal audit
+**Verdicts:** a weekly or monthly verdict for each Article, built only from what LIFE OS recorded:
+- ✅ upheld
+- 🟠 at risk
+- 🔴 breached
+- ⚪ no data: LIFE OS can't see it, so it asks you to reflect. It never makes a verdict up.
+
+**What breaks an Article:**
+- a want bought in Red mode (VIII)
+- a purchase made before its gate was approved (II)
+- business scheduled over family time (VII)
+- an overdue control upgrade (IX)
+
+**Saving:** you add a reflection and save the audit. The governance dashboard reminds you when last week's
+or last month's audit hasn't been run.
+
+### 🧑‍⚖️ Governance partner
+A local, rule-based Chief Risk Officer. For any idea or situation you type, it answers in this order:
+1. **The bear case first,** with your numbers: the cost in months of runway, the hours against what you
+   have left, and the WIP limit.
+2. **Cross-examination:** the Articles it touches, given your mode and KRIs right now.
+3. **Trigger check:** anger, revenge ("prove them wrong" → Lesson V), FOMO, ego or desperation.
+4. **The safe next step:** usually the Miami Gate.
+
+It runs on your computer and sends nothing.
+
+**Go deeper with Claude:** this builds a briefing (your state, your Constitution, and CRO instructions)
+that you can copy into Claude yourself. LIFE OS never sends it anywhere.
+
 Tests: `tests/unit/test_governance.py` (GOV-01..09), `tests/unit/test_gate_risks.py` (GATE-01..06, RISK-01..03,
-CAPA-01..02), `test_int43`, `test_int44`.
+CAPA-01..02), `tests/unit/test_phase3.py` (CAP-01..03, LEG-01, AUD-01..02, CRO-01..03), `test_int43..45`.

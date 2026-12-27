@@ -107,7 +107,7 @@ def test_gov06_kris_together_and_storm_forming(s):
         GV.check_in(s, TODAY - dt.timedelta(days=i), sleep="5", creative_minutes=0)
     ks = {k.key: k for k in GV.kris(s, TODAY)}
     assert ks["runway"].level == "red" and ks["sleep"].level == "red" and ks["creative"].level == "red"
-    assert set(ks) == {"runway", "savings", "sleep", "family", "commitments", "creative", "income"}
+    assert set(ks) == {"runway", "savings", "sleep", "family", "commitments", "creative", "income", "capacity"}
     assert GV.storm(s, TODAY)
 
 

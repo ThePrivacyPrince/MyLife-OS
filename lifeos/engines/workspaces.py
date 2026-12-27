@@ -25,7 +25,7 @@ LIFE = "life"
 
 WORKSPACES: dict[str, Workspace] = {w.key: w for w in [
     Workspace(HOME, "☀️", "Today", ("Today",), blurb="Only today's one task, the Critical and High tiers, and your schedule."),
-    Workspace("gov", "🛡️", "Governance", ("Home", "Constitution", "Miami Gate", "Risk register", "CAPA"),
+    Workspace("gov", "🛡️", "Governance", ("Home", "Constitution", "Miami Gate", "Risk register", "CAPA", "Capacity", "Audit", "Partner"),
               blurb="Your second line of defense: runway, KRIs, the Constitution and the controls that enforce it."),
     Workspace("work", "💼", "Work", ("Home", "Lessons", "Ventures"),
               blurb="Your main engagement. Work items only."),
@@ -37,7 +37,7 @@ WORKSPACES: dict[str, Workspace] = {w.key: w for w in [
               blurb="Courses, certifications and career prep."),
     Workspace("money", "💵", "Money", ("Home", "Buy list", "Money", "Capital"), ("FIN",),
               blurb="The buy list, paydays, the Vault, debts and the capital plan."),
-    Workspace("family", "👨‍👦", "Family", ("Home", "Family"), ("REL",),
+    Workspace("family", "👨‍👦", "Family", ("Home", "Family", "Legacy"), ("REL",),
               blurb="Family first."),
     Workspace(LIFE, "🧭", "Life admin", ("Home", "Mission", "Principles", "Decisions", "Plan", "Timeline", "Planner",
                                         "Review", "Recurring", "All tasks", "Add", "Lessons", "Ventures"), ("ENV",),

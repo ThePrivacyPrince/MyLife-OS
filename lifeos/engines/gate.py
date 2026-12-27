@@ -76,7 +76,7 @@ class Check:
 
 
 def check(*, now: dt.datetime, wait_until: dt.datetime, answers: dict[str, str], integrity_ok: bool | None,
-          mode: str, purpose: str, revenue: bool) -> Check:
+          mode: str, purpose: str, revenue: bool, extra: list[str] | tuple = ()) -> Check:
     out: list[str] = []
     left = wait_until - now if now < wait_until else None
     if left is not None:
@@ -90,4 +90,5 @@ def check(*, now: dt.datetime, wait_until: dt.datetime, answers: dict[str, str],
     ok, why = mode_allows(mode, purpose, revenue)
     if not ok:
         out.append(why)
+    out.extend(extra)
     return Check(not out, out, left)

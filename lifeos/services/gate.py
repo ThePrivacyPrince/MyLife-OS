@@ -84,10 +84,19 @@ def answer(s: Session, gid: int, *, integrity_ok: bool | None = None, **answers)
 
 
 def check(s: Session, gid: int, now: dt.datetime) -> E.Check:
+    from lifeos.services import capacity as CY
     g = get(s, gid)
+    extra = []
+    if g.kind == "project":     # a new project also has to fit the WIP limit and your capacity (Article XIII)
+        n = len(CY.active(s))
+        if n >= CY.WIP_LIMIT:
+            extra.append(f"WIP limit: {n} initiatives are active - pause or drop one first (Article XIII)")
+        ld = CY.load(s, now.date())
+        if g.hours_week is not None and ld.left is not None and g.hours_week > ld.left:
+            extra.append(f"Over capacity: it needs {g.hours_week} h/week and you have {ld.left} h left (Article XIII)")
     return E.check(now=now, wait_until=g.wait_until, answers={k: getattr(g, k) for k in E.STRESS_TEST},
                    integrity_ok=g.integrity_ok, mode=GV.current_mode(s, now.date()), purpose=g.purpose,
-                   revenue=g.revenue)
+                   revenue=g.revenue, extra=extra)
 
 
 def decide(s: Session, gid: int, decision: str, now: dt.datetime, reason: str = "") -> GateReview:

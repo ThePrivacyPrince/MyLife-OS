@@ -57,6 +57,10 @@ from lifeos.services import purchases as PU
 from lifeos.services import governance as GV
 from lifeos.services import gate as GT
 from lifeos.services import risks as RK
+from lifeos.services import capacity as CY
+from lifeos.services import legacy as LG
+from lifeos.services import audit as AU
+from lifeos.services import partner as PA
 from lifeos.engines import gate as GTE
 from lifeos.engines import risk as RKE
 from lifeos.engines import governance as GVE
@@ -1224,6 +1228,9 @@ def page_governance() -> None:
     _fire = sum(1 for f in _rf.values() if any("early warning" in x for x in f))
     if _rf:
         st.caption(f"⚠️ Risk register: {len(_rf)} risk(s) need attention" + (f" · 🚨 {_fire} early warning(s) firing" if _fire else ""))
+    _ad = AU.due(s, day)
+    if _ad:
+        st.caption("📋 Personal audit due: " + " and ".join(f"last {p}" for p, _ in _ad) + " - Audit page")
     _vd = RK.verify_due(s, day)
     if _vd:
         st.caption(f"🔁 {len(_vd)} CAPA(s) ready to verify - did the control hold? - CAPA page")
@@ -1441,6 +1448,173 @@ def page_capa() -> None:
                 b.button("It didn't - reopen", key=f"{k}_x", on_click=act,
                          args=(lambda s, c=c, k=k: RK.verify(s, c.id, day, False, val(f"{k}_n", "")),
                                "Reopened with a new upgrade task"))
+
+
+def page_capacity() -> None:
+    st.title("⚡ Capacity & WIP limit")
+    st.caption(f"Ambition must never exceed infrastructure (Articles I and XIII). At most {CY.WIP_LIMIT} strategic "
+               "initiatives at once - starting another means pausing or dropping one, on the record.")
+    ld = CY.load(s, day)
+    c = st.columns(4)
+    c[0].metric("Capacity", "not set" if ld.cap is None else f"{ld.cap} h/week")
+    c[1].metric("Initiatives need", f"{ld.committed} h/week")
+    c[2].metric("This week's plan", f"{ld.planned} h")
+    c[3].metric("Left", "-" if ld.left is None else f"{ld.left} h")
+    k = CY.kri(s, day)
+    (st.error if k.level == "red" else st.warning if k.level == "amber" else st.caption)(f"{GVE.DOT[k.level]} {k.value}")
+    with st.expander("Set weekly capacity"):
+        st.caption("Hours you really have each week after sleep, your job and the basics - be honest, not heroic.")
+        st.text_input("Hours a week", value="" if ld.cap is None else str(ld.cap), key="cy_cap")
+        st.button("Save", key="cy_cap_ok", on_click=act, args=(lambda s: CY.set_cap(s, val("cy_cap", "")), "Capacity saved"))
+    act_ = CY.active(s)
+    st.markdown(f"#### Active ({len(act_)} of {CY.WIP_LIMIT})")
+    for i in act_:
+        k_ = f"cy{i.id}"
+        with st.container(border=True):
+            st.markdown(f"**{i.title}**" + (f" · {i.hours_week} h/week" if i.hours_week is not None else "")
+                        + (f" · {WSE.WORKSPACES[i.workspace].name}" if i.workspace else ""))
+            if i.why:
+                st.caption(i.why)
+            a, b, c2, d = st.columns([3, 1, 1, 1])
+            a.text_input("Why (to pause or drop)", key=f"{k_}_why", label_visibility="collapsed",
+                         placeholder="Why pause or drop it?")
+            b.button("Pause", key=f"{k_}_p", on_click=act, args=(lambda s, i=i, k_=k_: CY.set_status(
+                s, i.id, "paused", day, val(f"{k_}_why", "")), "Paused"))
+            c2.button("Drop", key=f"{k_}_d", on_click=act, args=(lambda s, i=i, k_=k_: CY.set_status(
+                s, i.id, "dropped", day, val(f"{k_}_why", "")), "Dropped"))
+            d.button("Done ✅", key=f"{k_}_x", on_click=act, args=(lambda s, i=i: CY.set_status(s, i.id, "done", day), "Finished 🎉"))
+    full = len(act_) >= CY.WIP_LIMIT
+    with st.expander("➕ Start an initiative", expanded=not act_):
+        st.text_input("Initiative", key="cyn_t", placeholder="e.g. Launch the coaching offer")
+        c = st.columns(2)
+        c[0].selectbox("Workspace", [None] + list(WSE.WORKSPACES), key="cyn_w",
+                       format_func=lambda k: "-" if k is None else WSE.WORKSPACES[k].name)
+        c[1].text_input("Hours a week it needs", key="cyn_h")
+        st.text_input("Why it matters now", key="cyn_y")
+        if full:
+            st.warning(f"You're at the limit of {CY.WIP_LIMIT}. Choose one to make room for it (Article XIII).")
+            st.selectbox("Make room by", [i.id for i in act_], key="cyn_r", format_func=lambda x: next(i.title for i in act_ if i.id == x))
+            st.radio("…and", ["paused", "dropped", "done"], horizontal=True, key="cyn_rs")
+            st.text_input("Why", key="cyn_rw")
+        st.button("Start", key="cyn_ok", type="primary", on_click=act, args=(lambda s: CY.start(
+            s, title=val("cyn_t", ""), today=day, workspace=val("cyn_w"), hours_week=val("cyn_h", "") or None,
+            why=val("cyn_y", ""), replace_id=val("cyn_r") if full else None, replace_status=val("cyn_rs", "paused"),
+            replace_reason=val("cyn_rw", "")), "Started"))
+    rest = [i for i in CY.all_rows(s) if i.status != "active"]
+    if rest:
+        with st.expander(f"Paused, dropped and done ({len(rest)})"):
+            for i in rest:
+                st.markdown(f"**{i.title}** · {i.status}")
+                st.caption(i.history.strip().replace("\n", " · "))
+                if i.status == "paused":
+                    st.button("Resume", key=f"cy{i.id}_r", disabled=full, on_click=act,
+                              args=(lambda s, i=i: CY.set_status(s, i.id, "active", day), "Resumed"))
+
+
+def page_audit() -> None:
+    st.title("📋 Personal audit")
+    st.caption("Are you living by your Constitution? Each Article gets a verdict from what LIFE OS recorded - "
+               "✅ upheld · 🟠 at risk · 🔴 breached · ⚪ no data (reflect on it yourself). Saved, so you see the trend.")
+    c = st.columns([1, 2])
+    period = c[0].segmented_control("Period", ["week", "month"], default="week", key="au_p") or "week"
+    default = day - dt.timedelta(days=7) if period == "week" else (day.replace(day=1) - dt.timedelta(days=1))
+    anchor = c[1].date_input("Any day in the period", value=default, key="au_d", max_value=day)
+    lo, hi = AU.bounds(period, anchor)
+    rows = AU.findings(s, period, anchor, day)
+    st.markdown(f"#### {lo:%b %d} - {hi:%b %d, %Y}")
+    words = {a.roman: a.text for a in GV.constitution(s, day)}
+    for f in rows:
+        st.markdown(f"{AU.VERDICT[f.verdict]} **Article {f.article}**" + (f" - *{words[f.article]}*" if words.get(f.article) else "")
+                    + f"  \n{f.evidence}")
+    st.text_area("Reflection - what went right, what you'd change, which control to upgrade", key="au_r", height=100)
+    st.button("Save this audit", key="au_ok", type="primary", on_click=act,
+              args=(lambda s: AU.run(s, period, anchor, day, val("au_r", "")), "Audit saved 📋"))
+    hist = AU.history(s)
+    if hist:
+        st.markdown("#### History")
+        st.dataframe([{"Period": f"{a.period} of {a.lo:%b %d, %Y}", "✅": a.upheld, "🟠": a.at_risk, "🔴": a.breached,
+                       "⚪": a.no_data} for a in hist], hide_index=True, width="stretch")
+        st.download_button("Download the latest audit (.md)", hist[0].report, file_name=f"audit-{hist[0].period}-{hist[0].lo}.md",
+                           key="au_dl")
+
+
+def page_partner() -> None:
+    st.title("🧑‍⚖️ Governance partner")
+    st.caption("Your Chief Risk Officer, not a cheerleader. Pitch an idea or vent about a situation: you get the bear "
+               "case first, the Articles it touches given your state right now, any emotional trigger in your words, "
+               "then the safe next step. It runs on this computer - nothing is sent anywhere.")
+    st.text_area("What are you thinking about doing?", key="pa_q", height=110,
+                 placeholder="e.g. I want to buy a second jet ski for $6,500 and run a weekend promo")
+    q = val("pa_q", "") or ""
+    if q.strip():
+        r = PA.review(s, q, day)
+        st.markdown("#### 🐻 The bear case")
+        for b in r.bear_case:
+            st.markdown(f"- {b}")
+        if r.articles:
+            st.markdown("#### 📜 Cross-examination")
+            words = {a.roman: a.text for a in GV.constitution(s, day)}
+            for n, why in r.articles:
+                st.markdown(f"- **Article {n}**" + (f" (*{words[n]}*)" if words.get(n) else "") + f" - {why}")
+        if r.triggers:
+            st.markdown("#### 🌡️ Check the feeling")
+            for kind, prompt in r.triggers:
+                st.warning(f"{kind.title()}: {prompt}")
+        st.markdown("#### ➡️ If it still stands")
+        st.info(r.next_step)
+        if r.amount is not None or "project" in r.intents:
+            st.button("Put it through the Miami Gate", key="pa_gate", on_click=go_to, args=("gov", "Miami Gate"))
+    with st.expander("🤖 Go deeper with Claude (you copy it - nothing is sent)"):
+        st.caption("This briefing holds your mode, KRIs, initiatives, open decisions, top risks and your Constitution, "
+                   "plus instructions to challenge you bear-case-first. Copy it into Claude yourself if you want a "
+                   "deeper cross-examination. Only share what you're comfortable sharing.")
+        st.code(PA.brief(s, day, q), language="markdown")
+
+
+def page_legacy() -> None:
+    name = LG.child_name(s)
+    st.title("🌱 Legacy")
+    st.caption(f"Article VII: {name} must experience your presence, not merely your provision. Track both - and "
+               "write down what you're learning, for him.")
+    b = LG.balance(s, day)
+    c = st.columns(3)
+    c[0].metric("Presence (30 days)", f"{b.presence_hours} h", help="Logged presence + kept protected family blocks")
+    c[1].metric("Family blocks kept", b.blocks_kept)
+    c[2].metric("Provision (30 days)", M.fmt(b.provision), help=f"{b.provision_items} provision or lesson entries")
+    if b.warning:
+        st.warning(b.warning)
+    t1, t2, t3 = st.tabs(["➕ Log", "✉️ Letters", "⚙️ Settings"])
+    with t1:
+        kinds = [k for k in LG.KINDS if k != "letter"]
+        st.selectbox("What", kinds, format_func=LG.KINDS.get, key="lg_k")
+        st.text_input("Title", key="lg_t", placeholder="e.g. Fishing, phones away")
+        c = st.columns(3)
+        c[0].date_input("Day", value=day, key="lg_d", max_value=day)
+        c[1].text_input("Minutes (presence)", key="lg_m")
+        c[2].text_input("Amount $ (provision)", key="lg_a")
+        st.text_input("Note", key="lg_n")
+        st.button("Log it", key="lg_ok", type="primary", on_click=act, args=(lambda s: LG.add(
+            s, kind=val("lg_k"), title=val("lg_t", ""), day=val("lg_d", day), text=val("lg_n", ""),
+            minutes=val("lg_m", "") or None, amount=val("lg_a", "")), "Logged 🌱"))
+        rows = [e for e in LG.entries(s) if e.kind != "letter"][:20]
+        for e in rows:
+            st.caption(f"{LG.KINDS[e.kind]} · {e.day:%b %d} · {e.title}"
+                       + (f" · {e.minutes} min" if e.minutes else "") + (f" · {M.fmt(e.amount)}" if e.amount is not None else ""))
+    with t2:
+        st.text_input("Title", key="lt_t", placeholder="e.g. What Miami taught me about restraint")
+        st.text_area(f"Dear {name},", key="lt_x", height=180)
+        st.button("Seal it in the vault", key="lt_ok", type="primary", on_click=act, args=(lambda s: LG.add(
+            s, kind="letter", title=val("lt_t", ""), day=day, text=val("lt_x", "")), "Saved to the vault ✉️"))
+        letters = LG.entries(s, "letter")
+        for e in letters:
+            with st.expander(f"{e.day:%b %d, %Y} · {e.title}"):
+                st.markdown(e.text)
+        if letters:
+            st.download_button("Download all letters (.md)", LG.letters_markdown(s), file_name="letters.md", key="lt_dl")
+    with t3:
+        st.caption("His name stays on this computer - it's a private setting, never in code.")
+        st.text_input("His name", value="" if name == "my son" else name, key="lg_name")
+        st.button("Save", key="lg_name_ok", on_click=act, args=(lambda s: LG.set_child_name(s, val("lg_name", "")), "Saved"))
 
 
 # ================================================================== Buy list
@@ -6169,7 +6343,7 @@ def page_review() -> None:
         lambda s: save_review(s, day, val("rv_note", "")), "Review saved"))
 
 
-ROUTES = {"Today": page_today, "Lessons": page_lessons, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Ventures": page_ventures, "Principles": page_principles, "Money": page_money, "Buy list": page_buy_list, "Constitution": page_constitution, "Miami Gate": page_gate, "Risk register": page_risks, "CAPA": page_capa, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
+ROUTES = {"Today": page_today, "Lessons": page_lessons, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Ventures": page_ventures, "Principles": page_principles, "Money": page_money, "Buy list": page_buy_list, "Constitution": page_constitution, "Miami Gate": page_gate, "Risk register": page_risks, "CAPA": page_capa, "Capacity": page_capacity, "Audit": page_audit, "Partner": page_partner, "Legacy": page_legacy, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
  "Review": page_review}
 if page == "Home":
     page_home(ws)

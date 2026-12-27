@@ -1325,3 +1325,49 @@ class Capa(Base):
     verified_on: Mapped[dt.date | None] = mapped_column(Date)
     verify_note: Mapped[str] = mapped_column(Text, default="")
     task: Mapped[Task | None] = relationship()
+
+
+class Initiative(Base):
+    """A strategic initiative - at most 3 active at once (Article XIII). Status changes are kept in history."""
+
+    __tablename__ = "initiatives"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    workspace: Mapped[str | None] = mapped_column(String(20))
+    hours_week: Mapped[Decimal | None] = mapped_column(DecimalText)
+    why: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(8), default="active")   # active | paused | dropped | done
+    started_on: Mapped[dt.date] = mapped_column(Date)
+    ended_on: Mapped[dt.date | None] = mapped_column(Date)
+    history: Mapped[str] = mapped_column(Text, default="")
+
+
+class LegacyEntry(Base):
+    """Presence, provision, milestones, lessons to teach, and letters to your son. Private."""
+
+    __tablename__ = "legacy_entries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))       # presence | provision | milestone | lesson | letter
+    title: Mapped[str] = mapped_column(String(200))
+    day: Mapped[dt.date] = mapped_column(Date)
+    text: Mapped[str] = mapped_column(Text, default="")
+    minutes: Mapped[int | None] = mapped_column(Integer)
+    amount: Mapped[Decimal | None] = mapped_column(DecimalText)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AuditRun(Base):
+    """A saved personal audit: each Article's verdict for a week or month, and your reflection."""
+
+    __tablename__ = "audit_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    period: Mapped[str] = mapped_column(String(6))      # week | month
+    lo: Mapped[dt.date] = mapped_column(Date)
+    hi: Mapped[dt.date] = mapped_column(Date)
+    created_on: Mapped[dt.date] = mapped_column(Date)
+    upheld: Mapped[int] = mapped_column(Integer, default=0)
+    at_risk: Mapped[int] = mapped_column(Integer, default=0)
+    breached: Mapped[int] = mapped_column(Integer, default=0)
+    no_data: Mapped[int] = mapped_column(Integer, default=0)
+    reflection: Mapped[str] = mapped_column(Text, default="")
+    report: Mapped[str] = mapped_column(Text, default="")

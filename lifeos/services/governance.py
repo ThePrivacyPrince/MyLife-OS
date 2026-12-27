@@ -21,6 +21,7 @@ from lifeos.engines.state_machine import OPEN_STATES
 from lifeos.enums import TaskKind
 from lifeos.errors import ValidationError
 from lifeos.models import FamilyBlockLog, IncomeEntry, IncomeSource, Principle, Task, Vitals
+from lifeos.services import capacity as CY
 from lifeos.services import capital as CP
 from lifeos.services import focus_areas as FA
 from lifeos.services import keep as K
@@ -217,6 +218,7 @@ def kris(s: Session, today: dt.date) -> list[E.KRI]:
         E.kri_commitments(overdue_commitments(s, today)),
         E.kri_creative(sum(creative) if creative else None, sum(creative14) if creative14 else (0 if two else None)),
         E.kri_concentration(income_shares(s, today)),
+        CY.kri(s, today),
     ]
 
 
