@@ -13,7 +13,7 @@ def go(at, page):
     return at.sidebar.radio(key=f"nav_{w}").set_value(page).run()
 
 
-PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Principles", "Decisions", "Ventures", "Money", "Buy list", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
+PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Principles", "Decisions", "Ventures", "Money", "Buy list", "Constitution", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
 
 
 @pytest.fixture
@@ -727,4 +727,25 @@ def test_int42_buy_list_add_check_off_and_see_spending(seeded_db):
     at.run()
     assert any(m.label == "Spent" and m.value == "$180" for m in at.metric)
     assert at.get("download_button")
+    assert not at.exception, at.exception
+
+
+def test_int43_governance_dashboard_check_in_and_constitution(seeded_db):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    at.sidebar.selectbox(key="ws").set_value("gov").run()
+    assert any("Executive dashboard" in t.value for t in at.title), [t.value for t in at.title]
+    assert any("Liquid runway" in m.value for m in at.markdown)
+    at.text_input(key="gv_cash").input("6000")
+    at.text_input(key="gv_burn").input("1500")
+    at.button(key="gv_save").click().run()
+    assert any("Runway updated" in x.value for x in at.success), [e.value for e in at.error]
+    assert any("Amber mode" in x.value for x in at.warning), [w.value for w in at.warning]
+    at.number_input(key="gv_ci_sl").set_value(7.5)
+    at.button(key="gv_ci_ok").click().run()
+    assert any("Checked in" in x.value for x in at.success), [e.value for e in at.error]
+    go(at, "Constitution")
+    assert any("Article VII" in m.value for m in at.markdown)
+    go(at, "Today")
+    assert any("Amber mode" in m.value for m in list(at.caption) + list(at.warning) + list(at.error)), "the mode shows on Today"
     assert not at.exception, at.exception

@@ -1215,3 +1215,30 @@ class Purchase(Base):
     created_on: Mapped[dt.date] = mapped_column(Date)
     task: Mapped[Task] = relationship()
 
+
+
+# ---------------------------------------------------------------- governance (your personal second line of defense)
+class Vitals(Base):
+    """The 10-second daily check-in: sleep, energy, stress and creative/coaching time. Unknown stays None."""
+
+    __tablename__ = "vitals"
+    day: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    sleep_hours: Mapped[Decimal | None] = mapped_column(DecimalText)
+    energy: Mapped[int | None] = mapped_column(Integer)            # 1-5
+    stress: Mapped[int | None] = mapped_column(Integer)            # 1-5
+    creative_minutes: Mapped[int | None] = mapped_column(Integer)  # creative or coaching work, minutes
+    note: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class FamilyBlockLog(Base):
+    """Append-only: what happened to a protected family block (kept, rescheduled or missed). The latest row wins."""
+
+    __tablename__ = "family_block_logs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[dt.date] = mapped_column(Date)
+    block_key: Mapped[str] = mapped_column(String(20))    # e<event id> or s<series id>
+    title: Mapped[str] = mapped_column(String(200), default="")
+    status: Mapped[str] = mapped_column(String(12))       # kept | rescheduled | missed
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)

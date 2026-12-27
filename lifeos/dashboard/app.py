@@ -47,12 +47,15 @@ from lifeos.services import lessons as LS
 from lifeos.engines import tiering as TR
 from lifeos.engines import workspaces as WSE
 from lifeos.models import MoneyMeeting as MoneyMeetingModel
+from lifeos.models import Vitals as VitalsModel
 from lifeos.engines import jobprep as JP
 from lifeos.engines import learning as LRN
 from lifeos.engines import acquisition as AQ
 from lifeos.services import weekly as W
 from lifeos.services import weekbuilder as WB
 from lifeos.services import purchases as PU
+from lifeos.services import governance as GV
+from lifeos.engines import governance as GVE
 from lifeos.engines import purchases as PUE
 from lifeos.services import recurring as R
 from lifeos.services import tasks as T
@@ -1088,6 +1091,153 @@ def page_money() -> None:
                     for f in closed:
                         extra = f" · paid {M.fmt(f.paid_price)}" if f.paid_price is not None else ""
                         st.markdown(f"{'✅' if f.status == 'done' else '—'} {f.name}{extra}")
+
+
+# ================================================================== Governance (your second line of defense)
+LEVEL_BOX = {"red": st.error, "amber": st.warning, "green": st.success, "unknown": st.info}
+
+
+def check_in_form(prefix: str) -> None:
+    """The 10-second check-in. Blank stays unknown."""
+    v = s.get(VitalsModel, day)
+    c = st.columns([1.2, 1, 1, 1.3, 1])
+    c[0].number_input("Sleep (h)", 0.0, 24.0, step=0.5, key=f"{prefix}_sl",
+                      value=None if v is None or v.sleep_hours is None else float(v.sleep_hours))
+    c[1].selectbox("Energy", [None, 1, 2, 3, 4, 5], key=f"{prefix}_en", format_func=lambda x: "-" if x is None else str(x),
+                   index=0 if v is None or v.energy is None else v.energy)
+    c[2].selectbox("Stress", [None, 1, 2, 3, 4, 5], key=f"{prefix}_st", format_func=lambda x: "-" if x is None else str(x),
+                   index=0 if v is None or v.stress is None else v.stress)
+    c[3].number_input("Creative / coaching (min)", 0, 1440, step=15, key=f"{prefix}_cr",
+                      value=None if v is None or v.creative_minutes is None else v.creative_minutes)
+    c[4].button("Save", key=f"{prefix}_ok", type="primary", on_click=act, args=(lambda s: GV.check_in(
+        s, day, sleep=val(f"{prefix}_sl"), energy=val(f"{prefix}_en"), stress=val(f"{prefix}_st"),
+        creative_minutes=val(f"{prefix}_cr")), "Checked in ✅"))
+
+
+def health_alert(prefix: str) -> None:
+    if not GV.fatigue_alert(s, day):
+        return
+    st.error("🩺 **Health Infrastructure Alert** - under 6 hours of sleep 3 days in a row. Health is critical "
+             "infrastructure (Article XI): protect sleep before business work.")
+    nb = GV.nonessential_business(s, day)
+    if nb:
+        st.caption("Non-essential business work in the next 3 days: " + ", ".join(f"**{t.title}**" for t in nb))
+        st.button(f"Move these {len(nb)} out 3 days", key=f"{prefix}_defer", on_click=act,
+                  args=(lambda s, ids=[t.id for t in nb]: GV.defer_nonessential(s, day, ids), "Moved - go rest 🛌"))
+
+
+def governance_strip() -> None:
+    """Top of Today: the mode, anything red, the health alert and the check-in - nothing else."""
+    rw = GV.runway(s, day)
+    ks = GV.kris(s, day)
+    reds = [k for k in ks if k.level == "red"]
+    label, what = GVE.MODES[rw.mode]
+    line = f"**{label}** · runway " + ("unknown" if rw.months is None else f"{rw.months} months")
+    if GVE.storm(ks):
+        st.error(f"🌩️ **Storm forming** - {len(reds)} red, {sum(k.level == 'amber' for k in ks)} amber. "
+                 "Shrink to the essentials today. " + line)
+    elif reds:
+        st.warning(line + " · 🔴 " + ", ".join(f"{k.name}: {k.value}" for k in reds))
+    else:
+        st.caption(line + " · " + what)
+    health_alert("td_h")
+    if s.get(VitalsModel, day) is None:
+        with st.expander("⏱️ 10-second check-in"):
+            check_in_form("td_ci")
+
+
+def protected_blocks() -> None:
+    """Family home: protected blocks this week - mark each one, and see anything scheduled on top of them."""
+    lo = day - dt.timedelta(days=6)
+    for f, o in GV.violations(s, lo, day + dt.timedelta(days=7)):
+        st.error(f"⚖️ **Constitution violation (Article VII):** {o.title} is on top of protected time "
+                 f"\"{f.title}\" ({f.day:%a %b %d}). Move it.")
+    past = [b for b in GV.family_blocks(s, lo, day)]
+    if not past and not GV.family_blocks(s, day, day + dt.timedelta(days=7)):
+        st.caption("🔒 No protected family time on the calendar. Add a block of kind **family** in the Planner - "
+                   "it's locked: Build my week never schedules over it, and anything you put on top is flagged.")
+        return
+    k = GV.family_kri(s, day)
+    st.markdown(f"{GVE.DOT[k.level]} **Protected family time (last 7 days):** {k.value}")
+    for b in past:
+        key = GV._key(b)
+        stt = GV.block_status(s, b.day, key)
+        c = st.columns([4, 1, 1, 1, 3])
+        c[0].markdown(f"{b.day:%a %b %d} · {b.title}" + (f" · **{stt}**" if stt else ""))
+        for col, (lab, status) in zip(c[1:4], [("Kept", "kept"), ("Moved", "rescheduled"), ("Missed", "missed")]):
+            col.button(lab, key=f"fb_{key}_{b.day:%Y%m%d}_{status}", disabled=stt == status, on_click=act,
+                       args=(lambda s, b=b, key=key, status=status: GV.log_block(
+                           s, b.day, key, status, title=b.title, note=val(f"fb_{key}_{b.day:%Y%m%d}_n", "")), "Logged"))
+        c[4].text_input("Note", key=f"fb_{key}_{b.day:%Y%m%d}_n", label_visibility="collapsed",
+                        placeholder="What happened (needed if moved/missed)")
+
+
+def runway_panel() -> None:
+    rw = GV.runway(s, day)
+    label, what = GVE.MODES[rw.mode]
+    LEVEL_BOX[rw.mode](f"**{label}** - {what}")
+    c = st.columns(3)
+    c[0].metric("Runway", "unknown" if rw.months is None else f"{rw.months} months",
+                help="Cash on hand ÷ bare-bones monthly burn. 🟢 ≥6 · 🟠 3-6 · 🔴 <3")
+    c[1].metric("Cash on hand", M.fmt(rw.liquid) if rw.liquid is not None else "not reported",
+                help=f"Reported {rw.as_of:%b %d}" if rw.as_of else None)
+    c[2].metric("Monthly burn", M.fmt(rw.burn) if rw.burn is not None else "not set",
+                help=f"From: {rw.burn_source}" if rw.burn_source else "Rent, food, minimums, insurance - not wants")
+    if rw.stale:
+        st.warning(f"Your cash figure is from {rw.as_of:%b %d} - update it so the mode is real.")
+    with st.expander("Update cash on hand and burn"):
+        a, b, c2 = st.columns(3)
+        a.text_input("Cash on hand today ($)", key="gv_cash", help="Every account you can spend from today")
+        b.text_input("Bare-bones monthly burn ($)", key="gv_burn", value="" if rw.burn_source != "set here" else f"{rw.burn}")
+        c2.write("")
+        c2.button("Save", key="gv_save", type="primary", on_click=act, args=(lambda s: (
+            M.set_cash_on_hand(s, val("gv_cash"), day) if (val("gv_cash") or "").strip() else None,
+            GV.set_burn(s, val("gv_burn"))), "Runway updated"))
+    sh = GV.income_shares(s, day)
+    tot = sum(sh.values(), M.ZERO)
+    if tot:
+        st.markdown("**Income concentration (90 days):** " + " · ".join(
+            f"{n} {v * 100 / tot:.0f}%" for n, v in sorted(sh.items(), key=lambda kv: -kv[1])))
+
+
+def page_governance() -> None:
+    st.title("🛡️ Executive dashboard")
+    st.caption("Your personal second line of defense. Every indicator says what it reads, the threshold, and the "
+               "Article it protects. Unknown stays grey - never green.")
+    ks = GV.kris(s, day)
+    if GVE.storm(ks):
+        st.error("🌩️ **Storm forming** - several indicators are red or amber at once. Act now, while it's small: "
+                 "protect sleep, cash and family first.")
+    runway_panel()
+    health_alert("gv_h")
+    st.subheader("Key risk indicators")
+    cols = st.columns(2)
+    for i, k in enumerate(ks):
+        with cols[i % 2].container(border=True):
+            st.markdown(f"{GVE.DOT[k.level]} **{k.name}** · {k.value}")
+            st.caption(f"{k.why} · Article {k.article}")
+    with st.expander("⏱️ Today's check-in"):
+        check_in_form("gv_ci")
+
+
+def page_constitution() -> None:
+    st.title("📜 Constitution")
+    st.caption("Your 15 Articles and the control that enforces each one, live. The words are yours and stay in your "
+               "private database - load them as principles with source \"Constitution · Article N\".")
+    arts = GV.constitution(s, day)
+    missing = [a.roman for a in arts if a.text is None]
+    if missing:
+        st.info(f"{len(missing)} Article(s) not loaded yet: {', '.join(missing)}. Import your private file below.")
+    for a in arts:
+        with st.container(border=True):
+            st.markdown(f"**Article {a.roman}** - " + (a.text or ":grey[not loaded]"))
+            st.caption(" · ".join(f"{GVE.DOT.get(lv, '✅')} {name}" for name, lv in a.controls))
+    with st.expander("📥 Load your Constitution (private .yaml)"):
+        up = st.file_uploader("Constitution file (.yaml)", type=["yaml", "yml", "txt"], key="con_up")
+        if up is not None:
+            text = up.getvalue().decode("utf-8")
+            st.button("Import", key="con_imp", type="primary", on_click=act, args=(
+                lambda s, t_=text: PR.import_text(s, t_, day), "Constitution loaded - core Articles are sealed"))
 
 
 # ================================================================== Buy list
@@ -4831,6 +4981,7 @@ def page_today() -> None:
     plan = plan_day(s, day)
     s.commit()
     st.title(f"{day:%A, %B %d}")
+    governance_strip()
     principle_of_the_day()
     focus_card()
     if K.is_payday(s, day):
@@ -4890,6 +5041,9 @@ def page_today() -> None:
 def ws_signals(here: str, plan) -> None:
     """The reminders that used to crowd Today, each shown only in its own workspace."""
     if here == "money":
+        _rw = GV.runway(s, day)
+        st.caption(f"{GVE.MODES[_rw.mode][0]} · runway " + ("unknown" if _rw.months is None else f"{_rw.months} months")
+                   + " - 🛡️ Governance")
         _known, _gap = PUE.open_total(PU.rows(s, day))
         for _f in PU.flags(s, day):
             if _f.level == "red":
@@ -4915,6 +5069,7 @@ def ws_signals(here: str, plan) -> None:
             st.button(f"☕ Micro-pay {M.fmt(D_(DP.setting(s, 'micro_amount')))} → {_t.name}", key="td_micro",
                       on_click=act, args=(lambda s: DP.micro_pay(s, day), "Micro-payment logged ☕"))
     if here == "family":
+        protected_blocks()
         _fn = F.next_dates(s, day, 7)
         if _fn:
             st.caption("👨‍👦 **Coming up:** " + " · ".join(f"{d0:%a %b %d} {lab}" for d0, lab in _fn[:3]) + " - Family page")
@@ -4972,6 +5127,9 @@ def ws_signals(here: str, plan) -> None:
 
 def page_home(here: str) -> None:
     """A workspace's home: only its signals, its tasks by tier, and a quick add that lands here."""
+    if here == "gov":
+        page_governance()
+        return
     plan = plan_day(s, day)
     s.commit()
     n = FA.names(s)[here]
@@ -5802,7 +5960,7 @@ def page_review() -> None:
         lambda s: save_review(s, day, val("rv_note", "")), "Review saved"))
 
 
-ROUTES = {"Today": page_today, "Lessons": page_lessons, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Ventures": page_ventures, "Principles": page_principles, "Money": page_money, "Buy list": page_buy_list, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
+ROUTES = {"Today": page_today, "Lessons": page_lessons, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Ventures": page_ventures, "Principles": page_principles, "Money": page_money, "Buy list": page_buy_list, "Constitution": page_constitution, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
  "Review": page_review}
 if page == "Home":
     page_home(ws)

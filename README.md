@@ -42,6 +42,9 @@ Business · Relationships · Environment · Finances · Education.
 - **Family (private):** custody & co-parenting case management: parenting calendar (scheduled vs actual,
   proposals), append-only chronology and comms log, evidence index, issue register, attorney questions, parenting-plan
   positions, and a Tier 1 action plan pinned to the top of Today ([details](docs/family.md)).
+- **Governance (your second line of defense):** runway gauge and Red/Amber/Green modes, KRIs with thresholds,
+  the 10-second check-in and health alert, protected family time, and your Constitution mapped to the controls
+  that enforce it. See [docs/governance.md](docs/governance.md).
 - **Buy list:** everything you plan to buy, tiered by what happens if you don't, checked off at what it really
   cost, with spending by category for the day, week, month, quarter and year, monitoring flags, payday
   scheduling in the Week Builder and a calendar file. See [docs/buy-list.md](docs/buy-list.md).

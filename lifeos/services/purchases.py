@@ -179,8 +179,20 @@ def edit(s: Session, pid: int, *, price=..., category: str | None = None, where:
     return p
 
 
-def bought(s: Session, pid: int, amount, *, today: dt.date, day: dt.date | None = None, note: str = "") -> Purchase:
-    """Check it off: what it actually cost and the day you paid. The task completes; the tier that day is kept."""
+def frozen(s: Session, pid: int, today: dt.date) -> str | None:
+    """Why this purchase is frozen right now, or None. Red mode freezes wants (Moderate/Low); an open Miami Gate
+    review must be approved first."""
+    from lifeos.services import governance as GV
+    p = get(s, pid)
+    if p.planned and GV.current_mode(s, today) == "red" and FA.tier_of(s, p.task, today).tier not in E.NEEDS:
+        return "🔴 Red mode: runway under 3 months, so wants are frozen (Article VIII)"
+    return None
+
+
+def bought(s: Session, pid: int, amount, *, today: dt.date, day: dt.date | None = None, note: str = "",
+           override_reason: str = "") -> Purchase:
+    """Check it off: what it actually cost and the day you paid. The task completes; the tier that day is kept.
+    A frozen purchase (Red mode) can still be recorded - it already happened - but only with a reason, which is logged."""
     p = get(s, pid)
     if status_of(p) != "open":
         raise ValidationError("It's already closed - undo it first if this was a mistake.")
@@ -188,6 +200,11 @@ def bought(s: Session, pid: int, amount, *, today: dt.date, day: dt.date | None 
     if day > today:
         raise ValidationError("You can't have paid in the future - check it off on the day you buy it.")
     amt = M.money(amount)
+    why = frozen(s, pid, today)
+    if why:
+        if not (override_reason or "").strip():
+            raise ValidationError(f"{why}. Say why you're buying it anyway - the reason is kept on its history.")
+        T.log(s, p.task, EventType.GATE_OVERRIDE, frm=why, to="bought", reason=override_reason.strip())
     p.paid_tier = FA.tier_of(s, p.task, today).tier
     T.transition(s, p.task_id, S.COMPLETED, reason=note.strip() or None, override_reason=BOUGHT_REASON, today=today)
     T.log(s, p.task, EventType.EDITED, frm=f"price={p.price}", to=f"paid={amt} on {day:%Y-%m-%d}", reason=note.strip() or None)

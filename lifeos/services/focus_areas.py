@@ -93,7 +93,7 @@ def set_venture_workspace(s: Session, venture_id: int, workspace: str | None) ->
     return v
 
 
-PILLAR_FOR = {"work": "BUS", "biz_a": "BUS", "biz_b": "BUS", "training": "EDU", "money": "FIN", "family": "REL",
+PILLAR_FOR = {"gov": "ENV", "work": "BUS", "biz_a": "BUS", "biz_b": "BUS", "training": "EDU", "money": "FIN", "family": "REL",
               "life": "ENV"}
 
 
