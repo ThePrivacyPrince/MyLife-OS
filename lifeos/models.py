@@ -63,6 +63,7 @@ class Goal(Base):
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
     vision_id: Mapped[int | None] = mapped_column(ForeignKey("visions.id"))
+    workspace: Mapped[str | None] = mapped_column(String(20))   # which workspace shows it (None = Life admin only)
 
     tasks: Mapped[list["Task"]] = relationship(back_populates="goal")
     vision: Mapped["Vision | None"] = relationship(back_populates="goals")

@@ -2,7 +2,8 @@
 
 A workspace is a domain you focus on: your day job, each business, training, money, family, life admin.
 Inside one you see only its pages and its tasks. Only Critical items from other workspaces break through.
-Names and icons are yours to set (Settings); the defaults here are generic on purpose - no personal data in Git.
+Names and icons are yours to set (Life admin → Home → ⚙️ Workspaces, or import your private workspaces file); the
+defaults here are generic on purpose - no personal data in Git.
 """
 
 from __future__ import annotations
@@ -27,11 +28,11 @@ WORKSPACES: dict[str, Workspace] = {w.key: w for w in [
     Workspace(HOME, "☀️", "Today", ("Today",), blurb="Only today's one task, the Critical and High tiers, and your schedule."),
     Workspace("gov", "🛡️", "Governance", ("Home", "Constitution", "Miami Gate", "Risk register", "CAPA", "Capacity", "Audit", "Partner"),
               blurb="Your second line of defense: runway, KRIs, the Constitution and the controls that enforce it."),
-    Workspace("work", "💼", "Work", ("Home", "Lessons", "Ventures"),
+    Workspace("work", "💼", "Work", ("Home", "Goals", "Lessons", "Ventures"),
               blurb="Your main engagement. Work items only."),
-    Workspace("biz_a", "🏃", "Business A", ("Home", "Studio", "Ventures", "Lessons"),
+    Workspace("biz_a", "🏃", "Business A", ("Home", "Goals", "Studio", "Ventures", "Lessons"),
               blurb="Your first business. Its tasks, content and improvements only."),
-    Workspace("biz_b", "🌊", "Business B", ("Home", "Deals", "Capital", "Ventures", "Lessons"),
+    Workspace("biz_b", "🌊", "Business B", ("Home", "Goals", "Deals", "Capital", "Ventures", "Lessons"),
               blurb="Your second business. Its tasks, deals and capital only."),
     Workspace("training", "🎓", "Training", ("Home", "University", "Jobs", "Planner"), ("EDU",),
               blurb="Courses, certifications and career prep."),

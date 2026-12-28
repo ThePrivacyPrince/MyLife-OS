@@ -19,6 +19,7 @@ lifeos import-plan data/plans/my-plan.yaml
 
 ```yaml
 plan: My 2027 plan                  # unique name
+workspace: biz_b                    # optional: goals and tasks land in this workspace (its Goals page) unless they say otherwise
 
 vision:
   pillar: BUS                       # BUS REL ENV FIN EDU
@@ -35,6 +36,7 @@ goals:                              # 6-12 months
     baseline: Where I'm starting    # optional
     target_value: The number        # optional
     evidence: How I'll know it's achieved
+    workspace: biz_b                # optional: show it on that workspace's Goals page (default: the plan's workspace)
 
 objectives:                         # about 3 months each (max ~100 days)
   - goal: first
@@ -84,3 +86,14 @@ purchases:                          # the buy list - see buy-list.md
 | `completions` | Linked tasks done | Paperwork sessions | Complete linked tasks or routines |
 
 A key result in a phase that hasn't started shows "starts Jun 01". It is never "behind".
+
+## Goals inside a workspace
+Set `workspace:` on the plan, or on each goal, and that workspace's **🎯 Goals** page will show:
+- **a roadmap:** every phase (objective) on one calendar, colored by goal, with today marked
+- **each goal** with its countdown, quarter timeline, phases and key results
+- **the workspace's dated steps,** month by month, with overdue steps first
+
+Tasks follow the plan's `workspace:` unless a task sets its own.
+
+To move an existing goal into a workspace, open that workspace's Goals page and use **Bring an existing goal
+into this workspace**. The move is recorded in the plan history.

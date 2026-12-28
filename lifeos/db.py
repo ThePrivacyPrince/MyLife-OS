@@ -28,6 +28,7 @@ def make_engine(url: str | None = None) -> Engine:
 # existing row changes). Full Alembic migrations arrive with Milestone 2.
 ADDITIVE_COLUMNS = [
     ("goals", "vision_id", "INTEGER REFERENCES visions(id)"),
+    ("goals", "workspace", "VARCHAR(20)"),
     ("tasks", "key_result_id", "INTEGER REFERENCES key_results(id)"),
     ("recurring_templates", "key_result_id", "INTEGER REFERENCES key_results(id)"),
     ("acquisition_candidates", "market_value", "VARCHAR(40)"),

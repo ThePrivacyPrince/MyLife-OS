@@ -797,3 +797,24 @@ def test_int45_capacity_audit_partner_and_legacy(seeded_db):
     at.button(key="lt_ok").click().run()
     assert any("vault" in x.value for x in at.success), [e.value for e in at.error]
     assert not at.exception, at.exception
+
+
+def test_int46_business_goals_page_shows_its_plan(seeded_db):
+    import datetime as dt
+    from lifeos.db import make_engine, session_factory, unit_of_work
+    from lifeos.services.plan_import import import_plan
+    with unit_of_work(session_factory(make_engine())) as s:
+        import_plan(s, {"plan": "Handoff", "workspace": "biz_b",
+                        "goals": [{"key": "g", "pillar": "BUS", "title": "Someone else runs it", "target_date": "2027-09-06"}],
+                        "objectives": [{"goal": "g", "title": "Write the playbook", "start": "2027-01-04", "end": "2027-03-31"}],
+                        "tasks": [{"title": "Time audit", "due": "2027-01-10"}]}, today=dt.date(2026, 12, 28))
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    at.sidebar.selectbox(key="ws").set_value("biz_b").run()
+    at.sidebar.radio(key="nav_biz_b").set_value("Goals").run()
+    assert not at.exception, at.exception
+    md = " ".join(m.value for m in at.markdown)
+    assert "Someone else runs it" in md and "Write the playbook" in md and "Time audit" in md
+    at.sidebar.selectbox(key="ws").set_value("biz_a").run()
+    at.sidebar.radio(key="nav_biz_a").set_value("Goals").run()
+    assert "Someone else runs it" not in " ".join(m.value for m in at.markdown)

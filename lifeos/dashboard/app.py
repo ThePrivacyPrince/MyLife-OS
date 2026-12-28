@@ -1472,7 +1472,7 @@ def page_capacity() -> None:
         k_ = f"cy{i.id}"
         with st.container(border=True):
             st.markdown(f"**{i.title}**" + (f" · {i.hours_week} h/week" if i.hours_week is not None else "")
-                        + (f" · {WSE.WORKSPACES[i.workspace].name}" if i.workspace else ""))
+                        + (f" · {FA.label(s, i.workspace)}" if i.workspace else ""))
             if i.why:
                 st.caption(i.why)
             a, b, c2, d = st.columns([3, 1, 1, 1])
@@ -1488,7 +1488,7 @@ def page_capacity() -> None:
         st.text_input("Initiative", key="cyn_t", placeholder="e.g. Launch the coaching offer")
         c = st.columns(2)
         c[0].selectbox("Workspace", [None] + list(WSE.WORKSPACES), key="cyn_w",
-                       format_func=lambda k: "-" if k is None else WSE.WORKSPACES[k].name)
+                       format_func=lambda k: "-" if k is None else FA.label(s, k))
         c[1].text_input("Hours a week it needs", key="cyn_h")
         st.text_input("Why it matters now", key="cyn_y")
         if full:
@@ -1615,6 +1615,66 @@ def page_legacy() -> None:
         st.caption("His name stays on this computer - it's a private setting, never in code.")
         st.text_input("His name", value="" if name == "my son" else name, key="lg_name")
         st.button("Save", key="lg_name_ok", on_click=act, args=(lambda s: LG.set_child_name(s, val("lg_name", "")), "Saved"))
+
+
+def page_ws_goals() -> None:
+    """One workspace's goals: each goal's phases, key results and countdown, then its dated steps month by month."""
+    here = ws
+    st.title(f"🎯 Goals & timeline · {FA.label(s, here)}")
+    goals = FA.goals_in(s, here)
+    if not goals:
+        st.caption("No goals in this workspace yet. Import a plan file with `workspace:` set (🧭 Life admin → Plan), "
+                   "or bring an existing goal here below.")
+    phases = [(g, o) for g in goals for o in g.objectives if o.status != "dropped"]
+    if phases:
+        st.markdown("#### 🗺️ Roadmap")
+        st.altair_chart(phase_chart(phases), width="stretch")
+    for g in goals:
+        with st.container(border=True):
+            goal_block(g)
+    steps = FA.dated_steps(s, here, day)
+    if steps:
+        st.markdown("#### 🗓️ Steps by month")
+        for month, rows in steps.items():
+            late = month < day.replace(day=1)
+            with st.expander(("⚠️ Overdue" if late else f"{month:%B %Y}") + f" ({len(rows)})",
+                             expanded=late or month == day.replace(day=1)):
+                for t_ in rows:
+                    d = t_.due_date or t_.scheduled_date
+                    st.markdown(f"{TR.LABEL[FA.tier_of(s, t_, day).tier].split()[0]} **{t_.title}** · "
+                                + (f"due {t_.due_date:%a %b %d}" if t_.due_date else f"from {d:%a %b %d}"))
+    others = [g for g in s.scalars(select(Goal).where(Goal.status == "active")) if g.workspace != here]
+    if others:
+        with st.expander("Bring an existing goal into this workspace"):
+            st.selectbox("Goal", [g.code for g in others], key=f"wsg_{here}",
+                         format_func=lambda c: next(f"{g.code} · {g.title}" for g in others if g.code == c))
+            st.button("Show it here", key=f"wsg_ok_{here}", on_click=act, args=(lambda s: FA.set_goal_workspace(
+                s, val(f"wsg_{here}"), here, "Moved on the Goals page"), "It's here now"))
+
+
+def phase_chart(phases):
+    """Every phase of this workspace's goals on one shared calendar, colored by goal; the grey line is today."""
+    import altair as alt
+    import pandas as pd
+    goal_order = list(dict.fromkeys(_short(g.title, 80) for g, _ in phases))
+    rows = [{"Phase": _short(o.title, 52), "Goal": _short(g.title, 80), "start": pd.Timestamp(o.start_date),
+             "end": pd.Timestamp(o.end_date + dt.timedelta(days=1)),
+             "When": f"{o.start_date:%b %d} - {o.end_date:%b %d, %Y}"} for g, o in sorted(phases, key=lambda x: x[1].start_date)]
+    df = pd.DataFrame(rows)
+    palette = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"]
+    bars = alt.Chart(df).mark_bar(cornerRadius=4, stroke="white", strokeWidth=2).encode(
+        x=alt.X("start:T", title=None, axis=alt.Axis(format="%b", tickCount="month", grid=True, gridColor="#eeeeee",
+                                                    labelColor="#191919")),
+        x2="end:T",
+        y=alt.Y("Phase:N", sort=list(df["Phase"]), title=None, scale=alt.Scale(paddingInner=0.35),
+                axis=alt.Axis(labelLimit=360, labelColor="#191919")),
+        color=alt.Color("Goal:N", sort=goal_order, scale=alt.Scale(domain=goal_order, range=palette[:len(goal_order)]),
+                        legend=alt.Legend(orient="bottom", direction="vertical", title=None, labelLimit=420,
+                                          labelColor="#191919")),
+        tooltip=["Goal", "Phase", "When"])
+    rule = alt.Chart(pd.DataFrame({"d": [pd.Timestamp(day)], "t": [f"Today, {day:%b %d}"]})).mark_rule(
+        color="#6b6b6b", strokeDash=[4, 3], strokeWidth=1.5).encode(x="d:T", tooltip=alt.Tooltip("t:N", title=None))
+    return alt.layer(bars, rule).properties(height=alt.Step(34))
 
 
 # ================================================================== Buy list
@@ -6343,7 +6403,7 @@ def page_review() -> None:
         lambda s: save_review(s, day, val("rv_note", "")), "Review saved"))
 
 
-ROUTES = {"Today": page_today, "Lessons": page_lessons, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Ventures": page_ventures, "Principles": page_principles, "Money": page_money, "Buy list": page_buy_list, "Constitution": page_constitution, "Miami Gate": page_gate, "Risk register": page_risks, "CAPA": page_capa, "Capacity": page_capacity, "Audit": page_audit, "Partner": page_partner, "Legacy": page_legacy, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
+ROUTES = {"Today": page_today, "Lessons": page_lessons, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Ventures": page_ventures, "Principles": page_principles, "Money": page_money, "Buy list": page_buy_list, "Constitution": page_constitution, "Miami Gate": page_gate, "Risk register": page_risks, "CAPA": page_capa, "Capacity": page_capacity, "Audit": page_audit, "Partner": page_partner, "Legacy": page_legacy, "Goals": page_ws_goals, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
  "Review": page_review}
 if page == "Home":
     page_home(ws)

@@ -193,3 +193,40 @@ def import_text(s: Session, text: str) -> dict:
         rename(s, key, name=row.get("name"), icon=row.get("icon"))
         done[key] = label(s, key)
     return done
+
+
+# ---------------------------------------------------------------- goals in a workspace
+def set_goal_workspace(s: Session, goal_code: str, workspace: str | None, reason: str = "") -> None:
+    """Show a goal (with its phases, key results and timeline) inside a workspace. Logged on the plan history."""
+    from lifeos.models import Goal
+    from lifeos.services import cascade as C
+    if workspace is not None and workspace not in WS.WORKSPACES:
+        raise ValidationError(f"Unknown workspace '{workspace}'.")
+    g = C.get_by_code(s, "goal", goal_code)
+    if g.workspace == workspace:
+        raise ValidationError("It's already there.")
+    C._plan_log(s, "goal", g.code, "workspace", frm=g.workspace, to=workspace, reason=reason or None)
+    g.workspace = workspace
+    s.flush()
+
+
+def goals_in(s: Session, workspace: str, include_closed: bool = False) -> list:
+    from lifeos.models import Goal
+    rows = list(s.scalars(select(Goal).where(Goal.workspace == workspace).order_by(Goal.target_date, Goal.id)))
+    return rows if include_closed else [g for g in rows if g.status == "active"]
+
+
+def dated_steps(s: Session, workspace: str, today: dt.date, months: int = 9) -> dict[dt.date, list]:
+    """Open tasks in this workspace with a date, grouped by month (overdue first) - the business's timeline."""
+    out: dict[dt.date, list] = {}
+    hi = today + dt.timedelta(days=31 * months)
+    for t in s.scalars(select(Task)):
+        if of_task(t) != workspace or t.status not in OPEN_STATES:
+            continue
+        d = t.due_date or t.scheduled_date
+        if d is None or d > hi:
+            continue
+        out.setdefault(min(d, today).replace(day=1) if d < today else d.replace(day=1), []).append(t)
+    for v in out.values():
+        v.sort(key=lambda t: (t.due_date or t.scheduled_date, t.id))
+    return dict(sorted(out.items()))

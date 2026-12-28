@@ -78,6 +78,10 @@ def import_plan(s: Session, data: dict, today: dt.date) -> dict:
                                     secondary=g.get("secondary"), today=today)
             warnings += [f"{goal.code}: {x}" for x in w]
             summary["goals_created"] += 1
+        gws = g.get("workspace", data.get("workspace"))
+        if gws and gws != goal.workspace:
+            from lifeos.services import focus_areas as FA
+            FA.set_goal_workspace(s, goal.code, str(gws), reason)
         goal.baseline = g.get("baseline", goal.baseline)
         goal.target_value = g.get("target_value", goal.target_value)
         goal_codes[key] = goal.code
@@ -120,8 +124,8 @@ def import_plan(s: Session, data: dict, today: dt.date) -> dict:
                            key_result_code=kr_codes.get(krk) if krk else None)
         # optional: how much missing it hurts (sets the tier), where it lives, and what it waits on - each audited
         from lifeos.services import focus_areas as FA
-        if t.get("workspace"):
-            FA.move_task(s, task.id, str(t["workspace"]))
+        if t.get("workspace", data.get("workspace")):
+            FA.move_task(s, task.id, str(t.get("workspace", data.get("workspace"))))
         if t.get("consequence"):
             FA.set_consequence(s, task.id, str(t["consequence"]))
         if t.get("key"):

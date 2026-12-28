@@ -233,3 +233,23 @@ def test_wb18_plan_import_sets_consequence_workspace_and_order(s):
     assert s.scalar(select(TaskDependency).where(TaskDependency.task_id == b.id)).depends_on_id == a.id
     with pytest.raises(ValidationError, match="after"):
         import_plan(s, {"plan": "Bad", "tasks": [{"title": "Orphan task", "after": "nope"}]}, MON)
+
+
+def test_wb19_plan_workspace_puts_goals_and_steps_in_that_workspace(s):
+    import datetime as dt
+    from lifeos.services import focus_areas as FA
+    from lifeos.services.plan_import import import_plan
+    data = {"plan": "Handoff", "workspace": "biz_b",
+            "goals": [{"key": "g", "pillar": "BUS", "title": "Someone else runs it", "target_date": "2027-09-06"}],
+            "objectives": [{"goal": "g", "title": "Write the playbook", "start": "2027-01-04", "end": "2027-03-31"}],
+            "tasks": [{"title": "Time audit", "due": "2027-01-10"},
+                      {"title": "Money thing", "due": "2027-01-12", "workspace": "money"}]}
+    import_plan(s, data, today=dt.date(2026, 12, 28))
+    g = FA.goals_in(s, "biz_b")
+    assert [x.title for x in g] == ["Someone else runs it"] and FA.goals_in(s, "biz_a") == []
+    steps = FA.dated_steps(s, "biz_b", dt.date(2026, 12, 28))
+    assert [t.title for v in steps.values() for t in v] == ["Time audit"]       # the money task went to Money
+    with pytest.raises(ValidationError):
+        FA.set_goal_workspace(s, g[0].code, "biz_b")
+    FA.set_goal_workspace(s, g[0].code, "biz_a", "Wrong business")
+    assert FA.goals_in(s, "biz_b") == []
