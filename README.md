@@ -47,6 +47,10 @@ Business · Relationships · Environment · Finances · Education.
   that enforce it; the Miami Gate cooling-off, a personal risk register, post-mortems (CAPA), a capacity budget
   with a 3-initiative WIP limit, a legacy tracker and letter vault, personal audits and a local governance partner.
   See [docs/governance.md](docs/governance.md).
+- **Calendar & Inbox** (Today → Calendar): 1-day, 3-day, 7-day and month views with your events at their times,
+  tasks on their days (overdue in red, workspace tags) and an Inbox column (Overdue · Today · undated) you can add
+  to and tick off. Dark sidebar, white rounded page, tasks as soft pills - styling in `lifeos/dashboard/style.css`
+  and `.streamlit/config.toml`.
 - **Buy list:** everything you plan to buy, tiered by what happens if you don't, checked off at what it really
   cost, with spending by category for the day, week, month, quarter and year, monitoring flags, payday
   scheduling in the Week Builder and a calendar file. See [docs/buy-list.md](docs/buy-list.md).

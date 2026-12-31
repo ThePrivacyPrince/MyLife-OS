@@ -2,10 +2,26 @@
 toolbarMode = "minimal"
 
 [theme]
-primaryColor = "#2f5d50"
-backgroundColor = "#fbfaf7"
-secondaryBackgroundColor = "#f0eee8"
-textColor = "#1f2421"
+base = "light"
+primaryColor = "#e5533d"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f4f4f3"
+textColor = "#191919"
+borderColor = "#ebebea"
+showWidgetBorder = false
+baseRadius = "10px"
+buttonRadius = "9px"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap, -apple-system, BlinkMacSystemFont, sans-serif"
+headingFontWeights = [700, 650, 600, 600, 600, 600]
+baseFontSize = 15
+redColor = "#e5533d"
+
+[theme.sidebar]
+backgroundColor = "#111113"
+secondaryBackgroundColor = "#1d1d20"
+textColor = "#d6d6d8"
+primaryColor = "#f2f2f3"
+borderColor = "#232326"
 
 [browser]
 gatherUsageStats = false

@@ -9,6 +9,7 @@ applies exactly as it does in tests. The UI holds no business logic.
 from __future__ import annotations
 
 import datetime as dt
+from pathlib import Path
 
 import streamlit as st
 from sqlalchemy import select
@@ -61,6 +62,7 @@ from lifeos.services import capacity as CY
 from lifeos.services import legacy as LG
 from lifeos.services import audit as AU
 from lifeos.services import partner as PA
+from lifeos.services import calendar_view as CV
 from lifeos.engines import gate as GTE
 from lifeos.engines import risk as RKE
 from lifeos.engines import governance as GVE
@@ -71,6 +73,7 @@ from lifeos.services.planner import detect_patterns, plan_day, recurring_adheren
 
 st.set_page_config(page_title="LIFE OS", page_icon="◎", layout="wide")
 SS = st.session_state
+st.html("<style>" + (Path(__file__).with_name("style.css")).read_text(encoding="utf-8") + "</style>")
 ICON = {"BUS": "💼", "REL": "🤝", "ENV": "🏠", "FIN": "💵", "EDU": "🎓"}
 PRIORITY_COLOR = {1: "red", 2: "orange", 3: "gray"}
 
@@ -189,14 +192,26 @@ def meta_line(t: Task, overdue: bool = False) -> str:
     return " · ".join(bits)
 
 
+WS_BADGE = {"gov": "gray", "work": "blue", "biz_a": "violet", "biz_b": "orange", "training": "green",
+            "money": "green", "family": "red", "life": "gray"}
+
+
+def ws_badge(key: str | None) -> str:
+    """A small coloured tag with the workspace name, like 'Work' or 'Health' on a task."""
+    if not key:
+        return ""
+    name = FA.label(s, key).replace("[", "(").replace("]", ")")
+    return f":{WS_BADGE.get(key, 'gray')}-badge[{name}]"
+
+
 def task_card(t: Task, gate=None, overdue: bool = False, prefix: str = "", tiered: TR.Tiered | None = None,
               show_ws: bool = False) -> None:
     k = f"{prefix}{t.id}"
     gated = gate is not None and not gate.allowed
-    with st.container(border=True):
+    with st.container(border=True, key=f"tcard_{k}"):
         left, b1, b2 = st.columns([7, 1.3, 1.3])
         left.markdown(f"{'🔒 ' if gated else ''}**{t.title}**")
-        left.caption((f"{FA.label(s, FA.of_task(t))} · " if show_ws else "") + meta_line(t, overdue))
+        left.caption((ws_badge(FA.of_task(t)) + " " if show_ws else "") + meta_line(t, overdue))
         if tiered is not None:
             left.caption(f"{TR.LABEL[tiered.tier]} · " + " · ".join(tiered.rationale))
             if tiered.mismatch:
@@ -1675,6 +1690,220 @@ def phase_chart(phases):
     rule = alt.Chart(pd.DataFrame({"d": [pd.Timestamp(day)], "t": [f"Today, {day:%b %d}"]})).mark_rule(
         color="#6b6b6b", strokeDash=[4, 3], strokeWidth=1.5).encode(x="d:T", tooltip=alt.Tooltip("t:N", title=None))
     return alt.layer(bars, rule).properties(height=alt.Step(34))
+
+
+CAL_DOT = {"work": "#257de0", "family": "#ee7fac", "training": "#00b894", "class": "#6a4ce2", "study": "#6a4ce2",
+           "appointment": "#f47230", "exam": "#e5533d", "deadline": "#e5533d", "personal": "#f2a600", "other": "#9c9c9c"}
+TAG_COLOR = {"blue": ("#e8f1fd", "#1f5fae"), "violet": ("#efeafd", "#5236b8"), "orange": ("#fdeee6", "#a9481a"),
+             "green": ("#e6f6ee", "#17734a"), "red": ("#fdeaea", "#b3261e"), "gray": ("#efefee", "#55555a")}
+HOUR_PX = 46
+
+
+def _esc(x: str) -> str:
+    import html
+    return html.escape(x or "")
+
+
+def calendar_html(cols, hours, today: dt.date, chips: int = 5) -> str:
+    """The time grid, drawn as static HTML: hours down the side, one column per day."""
+    lo, hi = hours
+    n = len(cols)
+    names = FA.names(s)
+    css = """<style>
+    .lo-cal{font-family:Inter,-apple-system,sans-serif;color:#191919}
+    .lo-head{display:grid;grid-template-columns:52px repeat(var(--n),minmax(0,1fr));gap:8px;margin-bottom:6px}
+    .lo-dh{font-weight:650;font-size:14px;display:flex;align-items:baseline;gap:6px;padding:4px 2px;border-bottom:1px solid #eee}
+    .lo-dh small{color:#9a9aa0;font-weight:500;font-size:11px}
+    .lo-dh.now{color:#e5533d}
+    .lo-allday{display:grid;grid-template-columns:52px repeat(var(--n),minmax(0,1fr));gap:8px;margin-bottom:8px}
+    .lo-allday .lab{font-size:10px;color:#9a9aa0;padding-top:6px;text-align:right}
+    .lo-ad{display:flex;flex-direction:column;gap:4px;min-width:0}
+    .lo-grid{display:grid;grid-template-columns:52px repeat(var(--n),minmax(0,1fr));gap:8px;position:relative}
+    .lo-hours div{height:var(--h);font-size:11px;color:#9a9aa0;text-align:right;transform:translateY(-6px)}
+    .lo-col{position:relative;height:calc(var(--h) * var(--rows));
+      background:repeating-linear-gradient(to bottom,#f1f1f0 0,#f1f1f0 1px,transparent 1px,transparent var(--h))}
+    .lo-ev{position:absolute;box-sizing:border-box;background:#f2f2f1;border-radius:9px;padding:5px 8px;
+      overflow:hidden;font-size:12px;line-height:1.3}
+    .lo-ev b{font-weight:600;display:flex;gap:6px;align-items:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .lo-ev span{color:#8a8a90;font-size:11px}
+    .lo-dot{width:7px;height:7px;border-radius:50%;flex:none;display:inline-block}
+    .lo-chip{background:#f2f2f1;border-radius:9px;padding:6px 8px;font-size:12px;font-weight:600;display:flex;gap:7px;align-items:flex-start;overflow:hidden}
+    .lo-chip .body{min-width:0;flex:1}
+    .lo-chip .txt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .lo-chip .sub{display:flex;gap:6px;align-items:center;margin-top:2px}
+    .lo-chip .lo-ring,.lo-chip .lo-dot{margin-top:3px}
+    .lo-ring{width:11px;height:11px;border:1.6px solid #b9b9be;border-radius:50%;flex:none;box-sizing:border-box}
+    .lo-chip.late .lo-ring{border-color:#e5533d}
+    .lo-chip.late .when{color:#e5533d}
+    .lo-chip.done{color:#a0a0a5;text-decoration:line-through}
+    .lo-chip.done .lo-ring{background:#b9b9be}
+    .lo-chip .when{font-weight:500;color:#8a8a90;font-size:11px;flex:none}
+    .lo-tag{font-size:10px;font-weight:600;border-radius:6px;padding:1px 6px;flex:none}
+    .lo-now{position:absolute;left:0;right:0;height:0;border-top:2px solid #e5533d}
+    .lo-now:before{content:"";position:absolute;left:-4px;top:-5px;width:8px;height:8px;border-radius:50%;background:#e5533d}
+    .lo-empty{font-size:11px;color:#b3b3b8;padding:4px 2px}
+    </style>"""
+    out = [css, f'<div class="lo-cal" style="--n:{n};--h:{HOUR_PX}px;--rows:{hi - lo}">']
+    out.append('<div class="lo-head"><div></div>')
+    for c in cols:
+        label = "Today" if c.day == today else f"{c.day:%a}"
+        out.append(f'<div class="lo-dh{" now" if c.day == today else ""}">{label} <small>{c.day:%b %-d}</small></div>')
+    out.append("</div>")
+    if any(c.untimed for c in cols):
+        out.append('<div class="lo-allday"><div class="lab">tasks</div>')
+        for c in cols:
+            out.append('<div class="lo-ad">')
+            for it in c.untimed[:chips]:
+                cls = "lo-chip" + (" late" if it.late and not it.done else "") + (" done" if it.done else "")
+                lead = '<span class="lo-ring"></span>' if it.kind == "task" else \
+                    f'<span class="lo-dot" style="background:{CAL_DOT.get(it.kind, "#9c9c9c")}"></span>'
+                tag = ""
+                if it.tag and it.kind == "task":
+                    bg, fg = TAG_COLOR[WS_BADGE.get(it.tag, "gray")]
+                    tag = f'<span class="lo-tag" style="background:{bg};color:{fg}">{_esc(names[it.tag]["name"])}</span>'
+                when = f'<span class="when">{_esc(it.time)}</span>' if it.time else ""
+                sub = f'<div class="sub">{when}{tag}</div>' if (when or tag) else ""
+                out.append(f'<div class="{cls}" title="{_esc(it.title)}">{lead}<div class="body"><div class="txt">{_esc(it.title)}</div>{sub}</div></div>')
+            if len(c.untimed) > chips:
+                out.append(f'<div class="lo-empty">+{len(c.untimed) - chips} more</div>')
+            out.append("</div>")
+        out.append("</div>")
+    out.append('<div class="lo-grid"><div class="lo-hours">')
+    for h in range(lo, hi):
+        out.append(f"<div>{h}:00</div>")
+    out.append("</div>")
+    now = _now_local()
+    for c in cols:
+        out.append('<div class="lo-col">')
+        for it in c.timed:
+            top = (it.start - lo * 60) * HOUR_PX / 60
+            height = max(22, (it.end - it.start) * HOUR_PX / 60 - 3)
+            w = 100 / it.lanes
+            dot = CAL_DOT.get(it.kind, "#9c9c9c")
+            out.append(f'<div class="lo-ev" title="{_esc(it.title)} · {it.time}" style="top:{top:.0f}px;height:{height:.0f}px;left:calc({w * it.lane:.2f}% + 1px);'
+                       f'width:calc({w:.2f}% - 3px)"><b><span class="lo-dot" style="background:{dot}"></span>{_esc(it.title)}'
+                       + (f' <span>{it.time}</span></b>' if height < 36 else f'</b><span>{it.time}</span>') + '</div>')
+        if c.day == today and lo * 60 <= now.hour * 60 + now.minute < hi * 60:
+            out.append(f'<div class="lo-now" style="top:{(now.hour * 60 + now.minute - lo * 60) * HOUR_PX / 60:.0f}px"></div>')
+        out.append("</div>")
+    out.append("</div></div>")
+    return "".join(out)
+
+
+def month_html(cols, first: dt.date, today: dt.date) -> str:
+    """A month grid, Monday first: each day shows its first few items and how many more there are."""
+    css = """<style>
+    .lo-mon{font-family:Inter,-apple-system,sans-serif;color:#191919}
+    .lo-mh,.lo-mg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+    .lo-mh div{font-size:11px;color:#9a9aa0;font-weight:600;padding:2px 6px}
+    .lo-md{min-height:104px;border-radius:10px;background:#fafaf9;padding:6px;display:flex;flex-direction:column;gap:3px;min-width:0}
+    .lo-md.out{opacity:.38}
+    .lo-md .n{font-size:12px;font-weight:600;color:#55555a}
+    .lo-md.now{background:#fff4f1;box-shadow:inset 0 0 0 1.5px #e5533d}
+    .lo-md.now .n{color:#e5533d}
+    .lo-mi{font-size:11px;font-weight:500;display:flex;gap:5px;align-items:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#f0f0ef;border-radius:6px;padding:2px 5px}
+    .lo-mi.late{color:#e5533d}
+    .lo-mi.done{color:#a0a0a5;text-decoration:line-through}
+    .lo-mi .t{overflow:hidden;text-overflow:ellipsis}
+    .lo-mi .h{color:#8a8a90;flex:none}
+    .lo-ring{width:9px;height:9px;border:1.5px solid #b9b9be;border-radius:50%;flex:none;box-sizing:border-box}
+    .lo-mi.late .lo-ring{border-color:#e5533d}
+    .lo-dot{width:6px;height:6px;border-radius:50%;flex:none;display:inline-block}
+    .lo-more{font-size:10px;color:#9a9aa0;padding-left:4px}
+    </style>"""
+    out = [css, '<div class="lo-mon"><div class="lo-mh">']
+    out += [f"<div>{d}</div>" for d in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")]
+    out.append('</div><div class="lo-mg">')
+    for c in cols:
+        cls = "lo-md" + (" out" if c.day.month != first.month else "") + (" now" if c.day == today else "")
+        items = sorted(c.timed, key=lambda i: i.start or 0) + c.untimed
+        out.append(f'<div class="{cls}"><div class="n">{c.day.day}</div>')
+        for it in items[:3]:
+            if it.kind == "task":
+                ic = '<span class="lo-ring"></span>'
+            else:
+                ic = f'<span class="lo-dot" style="background:{CAL_DOT.get(it.kind, "#9c9c9c")}"></span>'
+            k = "lo-mi" + (" late" if it.late and not it.done else "") + (" done" if it.done else "")
+            h = f'<span class="h">{it.time}</span>' if it.start is not None else ""
+            out.append(f'<div class="{k}" title="{_esc(it.title)}">{ic}{h}<span class="t">{_esc(it.title)}</span></div>')
+        if len(items) > 3:
+            out.append(f'<div class="lo-more">+{len(items) - 3} more</div>')
+        out.append("</div>")
+    out.append("</div></div>")
+    return "".join(out)
+
+
+def _add_months(d: dt.date, n: int) -> dt.date:
+    m = d.month - 1 + n
+    return dt.date(d.year + m // 12, m % 12 + 1, 1)
+
+
+def _cal_month(n: int | None) -> None:
+    SS["cal_start"] = day if n is None else _add_months(SS.get("cal_start", day), n)
+
+
+def _cal_shift(days_: int | None) -> None:
+    SS["cal_start"] = day if days_ is None else SS.get("cal_start", day) + dt.timedelta(days=days_)
+
+
+def _inbox_done(tid: int) -> None:
+    """Tick = complete. The P1-first gate still applies; if it stops this, the box unticks and says why."""
+    act(lambda s: T.transition(s, tid, S.COMPLETED, today=day), "Done ✓")
+    SS[f"ib_{tid}"] = False
+
+
+def page_calendar() -> None:
+    SS.setdefault("cal_start", day)
+    view = SS.get("cal_n") or "3 days"
+    monthly = view == "Month"
+    if monthly:
+        first = SS["cal_start"].replace(day=1)
+        last = _add_months(first, 1) - dt.timedelta(days=1)
+        start = first - dt.timedelta(days=first.weekday())
+        n = (last + dt.timedelta(days=6 - last.weekday()) - start).days + 1
+    else:
+        n = {"1 day": 1, "3 days": 3, "7 days": 7}[view]
+        start = SS["cal_start"]
+    end = start + dt.timedelta(days=n - 1)
+    left, right = st.columns([2.5 if n <= 3 else 3.6, 1], gap="medium")
+    with left:
+        with st.container(border=True, key="calpanel"):
+            h, c1, c2, c3, c4 = st.columns([4.2, 1.5, 1, 0.55, 0.55], vertical_alignment="center")
+            if monthly:
+                span, year = f"{first:%B}", f"{first:%Y}"
+            else:
+                span = f"{start:%b %-d}" + ("" if n == 1 else (f" – {end:%-d}" if end.month == start.month else f" – {end:%b %-d}"))
+                year = f"{start:%Y}"
+            h.markdown(f"<div style='font-size:2rem;font-weight:700;letter-spacing:-.02em;line-height:1.1'>{span}</div>"
+                       f"<div style='color:#9a9aa0;font-size:.8rem'>{year}</div>", unsafe_allow_html=True)
+            c1.selectbox("Range", ["1 day", "3 days", "7 days", "Month"], index=1, key="cal_n", label_visibility="collapsed")
+            move = (_cal_month, 1) if monthly else (_cal_shift, n)
+            c2.button("Today", key="cal_today", on_click=move[0], args=(None,), width="stretch")
+            c3.button("‹", key="cal_prev", on_click=move[0], args=(-move[1],), width="stretch")
+            c4.button("›", key="cal_next", on_click=move[0], args=(move[1],), width="stretch")
+            cols, hours = CV.days(s, start, n, day)
+            st.html(month_html(cols, first, day) if monthly else calendar_html(cols, hours, day, 5 if n <= 3 else 3))
+    with right:
+        with st.container(border=True, key="inbox"):
+            st.markdown("<div style='font-size:1.45rem;font-weight:700;letter-spacing:-.01em'>Inbox</div>", unsafe_allow_html=True)
+            st.text_input("New task", key="ib_new", placeholder="New task", label_visibility="collapsed",
+                          on_change=lambda: act(lambda s: T.create_task(s, title=val("ib_new", ""), pillar="ENV", priority=2),
+                                                "Added to the inbox") if (val("ib_new") or "").strip() else None)
+            box = CV.inbox(s, day)
+            for section, rows in box.items():
+                if not rows:
+                    continue
+                st.caption(f"**{section}** · {len(rows)}")
+                for t_ in rows:
+                    meta = []
+                    d = t_.due_date or t_.scheduled_date
+                    if d:
+                        meta.append((":red[" if section == "Overdue" else "") + f"{d:%a %b %-d}" + ("]" if section == "Overdue" else ""))
+                    badge = ws_badge(FA.of_task(t_))
+                    st.checkbox(f"**{t_.title}**  \n" + " ".join(meta + ([badge] if badge else [])), key=f"ib_{t_.id}",
+                                value=False, on_change=_inbox_done, args=(t_.id,))
+            if not any(box.values()):
+                st.caption("Nothing open. 🎉")
 
 
 # ================================================================== Buy list
@@ -6403,7 +6632,7 @@ def page_review() -> None:
         lambda s: save_review(s, day, val("rv_note", "")), "Review saved"))
 
 
-ROUTES = {"Today": page_today, "Lessons": page_lessons, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Ventures": page_ventures, "Principles": page_principles, "Money": page_money, "Buy list": page_buy_list, "Constitution": page_constitution, "Miami Gate": page_gate, "Risk register": page_risks, "CAPA": page_capa, "Capacity": page_capacity, "Audit": page_audit, "Partner": page_partner, "Legacy": page_legacy, "Goals": page_ws_goals, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
+ROUTES = {"Today": page_today, "Lessons": page_lessons, "Planner": page_planner, "Plan": page_plan, "Timeline": page_timeline, "Capital": page_capital, "Family": page_family, "Mission": page_mission, "Decisions": page_decisions, "Ventures": page_ventures, "Principles": page_principles, "Money": page_money, "Buy list": page_buy_list, "Constitution": page_constitution, "Miami Gate": page_gate, "Risk register": page_risks, "CAPA": page_capa, "Capacity": page_capacity, "Audit": page_audit, "Partner": page_partner, "Legacy": page_legacy, "Goals": page_ws_goals, "Calendar": page_calendar, "Deals": page_deals, "University": page_university, "Jobs": page_jobs, "Studio": page_studio, "Add": page_add, "Recurring": page_recurring, "All tasks": page_all,
  "Review": page_review}
 if page == "Home":
     page_home(ws)

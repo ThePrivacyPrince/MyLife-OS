@@ -13,7 +13,7 @@ def go(at, page):
     return at.sidebar.radio(key=f"nav_{w}").set_value(page).run()
 
 
-PAGES = ["Today", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Principles", "Decisions", "Ventures", "Money", "Buy list", "Constitution", "Miami Gate", "Risk register", "CAPA", "Capacity", "Audit", "Partner", "Legacy", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
+PAGES = ["Today", "Calendar", "Planner", "Plan", "Timeline", "Capital", "Family", "Mission", "Principles", "Decisions", "Ventures", "Money", "Buy list", "Constitution", "Miami Gate", "Risk register", "CAPA", "Capacity", "Audit", "Partner", "Legacy", "Deals", "University", "Jobs", "Studio", "Add", "Recurring", "All tasks", "Review"]
 
 
 @pytest.fixture
@@ -818,3 +818,25 @@ def test_int46_business_goals_page_shows_its_plan(seeded_db):
     at.sidebar.selectbox(key="ws").set_value("biz_a").run()
     at.sidebar.radio(key="nav_biz_a").set_value("Goals").run()
     assert "Someone else runs it" not in " ".join(m.value for m in at.markdown)
+
+
+def test_int47_calendar_and_inbox(seeded_db):
+    at = AppTest.from_file(APP, default_timeout=30)
+    at.run()
+    go(at, "Calendar")
+    assert not at.exception, at.exception
+    at.text_input(key="ib_new").input("Call the dentist").run()
+    assert any("inbox" in x.value for x in at.success), [e.value for e in at.error]
+    box = next(c for c in at.checkbox if "Call the dentist" in c.label)
+    box.check().run()                                  # a P1 is open in the seed, so the P1-first gate says why
+    assert any("Gated" in x.value for x in at.warning), [e.value for e in at.error]
+    assert not next(c for c in at.checkbox if "Call the dentist" in c.label).value      # unticked again
+    first = at.checkbox[0]
+    first.check().run()
+    assert any("Done" in x.value for x in at.success) or at.warning
+    for view in ["1 day", "7 days", "Month", "3 days"]:
+        at.selectbox(key="cal_n").set_value(view).run()
+        at.button(key="cal_next").click().run()
+        at.button(key="cal_prev").click().run()
+        at.button(key="cal_today").click().run()
+        assert not at.exception, (view, at.exception)
